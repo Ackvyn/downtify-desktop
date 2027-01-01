@@ -269,7 +269,7 @@ enum TrackMenuAction {
 /// The items shared by the three-dot menu and the right-click menu on a song row.
 fn track_menu_ui(ui: &mut Ui, track: &Track, liked: bool, action: &mut Option<TrackMenuAction>) {
     ui.set_min_width(196.0);
-    let item_color = theme::web::TEXT2;
+    let item_color = theme::web::text2();
     let mut item = |ui: &mut Ui, label: &str, ic: &str| -> bool {
         ui.add(MaterialButton::text(label).leading_icon(ic).text_color(item_color)).clicked()
     };
@@ -350,7 +350,7 @@ pub fn track_row(
             let row_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 56.0));
             let row_resp = ui.interact(row_rect, ui.id().with(("track-row", &track.id)), Sense::click());
             if current || row_resp.hovered() {
-                ui.painter().rect_filled(row_rect, CornerRadius::same(10), theme::web::SURFACE);
+                ui.painter().rect_filled(row_rect, CornerRadius::same(10), theme::web::surface());
             }
             if row_resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -376,21 +376,21 @@ pub fn track_row(
                                         eq_bars(ui, 14.0, app.player.playing && !app.player.buffering);
                                     } else if unavailable && searchable {
                                         if row_resp.hovered() {
-                                            ui.add(icon("search").size(15.0).color(theme::web::TEXT2));
+                                            ui.add(icon("search").size(15.0).color(theme::web::text2()));
                                         } else {
                                             ui.label(
                                                 RichText::new((index + 1).to_string())
                                                     .size(12.5)
-                                                    .color(theme::web::FAINT),
+                                                    .color(theme::web::faint()),
                                             );
                                         }
                                     } else if row_resp.hovered() {
-                                        ui.add(icon("play_arrow").size(15.0).color(theme::web::TEXT2));
+                                        ui.add(icon("play_arrow").size(15.0).color(theme::web::text2()));
                                     } else {
                                         ui.label(
                                             RichText::new((index + 1).to_string())
                                                 .size(12.5)
-                                                .color(theme::web::FAINT),
+                                                .color(theme::web::faint()),
                                         );
                                     }
                                 },
@@ -414,11 +414,11 @@ pub fn track_row(
                                 ui.add_space(8.0);
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 let title_color = if unavailable {
-                                    theme::web::FAINT
+                                    theme::web::faint()
                                 } else if current {
-                                    theme::web::ACCENT
+                                    theme::web::accent()
                                 } else {
-                                    theme::web::TEXT
+                                    theme::web::text()
                                 };
                                 ui.add(
                                     egui::Label::new(RichText::new(track.display_title()).size(14.0).strong().color(title_color))
@@ -431,7 +431,7 @@ pub fn track_row(
                                     track.display_artist()
                                 };
                                 // Loading, offline rows and local-only songs get a badge.
-                                let accent_fg = theme::web::ACCENT_HI;
+                                let accent_fg = theme::web::accent_hi();
                                 let accent_bg = Color32::from_rgba_unmultiplied(0x1a, 0xd0, 0x5c, 28);
                                 let warn_fg = Color32::from_rgb(0xf2, 0xb8, 0x5c);
                                 let warn_bg = Color32::from_rgba_unmultiplied(0xf2, 0xb8, 0x5c, 26);
@@ -446,7 +446,7 @@ pub fn track_row(
                                     Some(("Queued on server", accent_fg, accent_bg))
                                 } else if remote_track && app.server_offline {
                                     if has_local {
-                                        Some(("Local", theme::web::TEXT2, theme::web::SURFACE2))
+                                        Some(("Local", theme::web::text2(), theme::web::surface2()))
                                     } else {
                                         Some(("On-demand", accent_fg, accent_bg))
                                     }
@@ -457,18 +457,18 @@ pub fn track_row(
                                         Some(("Not on server", warn_fg, warn_bg))
                                     }
                                 } else if local_only {
-                                    Some(("Local only", theme::web::TEXT2, theme::web::RAISED))
+                                    Some(("Local only", theme::web::text2(), theme::web::raised()))
                                 } else if has_local {
-                                    Some(("Local", theme::web::TEXT2, theme::web::SURFACE2))
+                                    Some(("Local", theme::web::text2(), theme::web::surface2()))
                                 } else if unavailable {
                                     if app.track_search_failed(&track.id) {
                                         Some((
                                             "Unavailable",
-                                            theme::web::DANGER,
+                                            theme::web::danger(),
                                             Color32::from_rgba_unmultiplied(0xf2, 0x6d, 0x6d, 24),
                                         ))
                                     } else {
-                                        Some(("Unknown", theme::web::MUTED, theme::web::SURFACE2))
+                                        Some(("Unknown", theme::web::muted(), theme::web::surface2()))
                                     }
                                 } else if app.server_offline {
                                     if app.track_has_youtube_fallback(track) || track.id.starts_with("remote:") {
@@ -491,11 +491,11 @@ pub fn track_row(
                                 } else {
                                     fit_text_width(ui, &sub, &sub_font, sub_max)
                                 };
-                                let sub_galley = ui.painter().layout_no_wrap(sub_text, sub_font, theme::web::MUTED);
+                                let sub_galley = ui.painter().layout_no_wrap(sub_text, sub_font, theme::web::muted());
                                 let (sub_rect, _) = ui.allocate_exact_size(egui::vec2(text_w, 16.0), Sense::hover());
                                 let sy = sub_rect.center().y - sub_galley.size().y / 2.0;
                                 let sub_w = sub_galley.size().x;
-                                ui.painter().galley(egui::pos2(sub_rect.left(), sy), sub_galley, theme::web::MUTED);
+                                ui.painter().galley(egui::pos2(sub_rect.left(), sy), sub_galley, theme::web::muted());
                                 if let (Some((_, fg, bg)), Some(g)) = (badge, badge_galley) {
                                     let bw = g.size().x + 12.0;
                                     let gap = if sub_w > 0.0 { 6.0 } else { 0.0 };
@@ -517,11 +517,11 @@ pub fn track_row(
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             let more_resp = ui
-                                .add(MaterialIconButton::standard("more_vert").label("More actions").icon_color(theme::web::MUTED))
+                                .add(MaterialIconButton::standard("more_vert").label("More actions").icon_color(theme::web::muted()))
                                 .on_hover_text("More actions");
                             egui::Popup::menu(&more_resp).show(|ui| track_menu_ui(ui, track, liked, &mut action));
                             let heart_tip = if liked { "Remove from liked songs" } else { "Add to liked songs" };
-                            let heart_color = if liked { theme::web::ACCENT } else { theme::web::MUTED };
+                            let heart_color = if liked { theme::web::accent() } else { theme::web::muted() };
                             if ui
                                 .add(MaterialIconButton::standard("favorite").label(heart_tip).icon_color(heart_color))
                                 .on_hover_text(heart_tip)
@@ -532,7 +532,7 @@ pub fn track_row(
                             if show_server_download {
                                 let tip = "Download to the Downtify server";
                                 if ui
-                                    .add(MaterialIconButton::standard("download").label(tip).icon_color(theme::web::ACCENT))
+                                    .add(MaterialIconButton::standard("download").label(tip).icon_color(theme::web::accent()))
                                     .on_hover_text(tip)
                                     .clicked()
                                 {
@@ -541,7 +541,7 @@ pub fn track_row(
                             }
                             if !compact {
                                 ui.add_space(6.0);
-                                ui.label(RichText::new(format_duration(track.duration)).size(12.0).color(theme::web::MUTED));
+                                ui.label(RichText::new(format_duration(track.duration)).size(12.0).color(theme::web::muted()));
                             }
                         });
                     });
@@ -611,7 +611,7 @@ pub fn eq_bars(ui: &mut Ui, size: f32, playing: bool) {
             egui::pos2(x, rect.bottom() - h),
             egui::pos2(x + bar_w, rect.bottom()),
         );
-        ui.painter().rect_filled(bar, 1.0, theme::web::ACCENT);
+        ui.painter().rect_filled(bar, 1.0, theme::web::accent());
     }
 }
 
@@ -635,19 +635,19 @@ pub fn track_table_header(ui: &mut Ui) {
                         egui::Align2::CENTER_CENTER,
                         "#",
                         egui::FontId::proportional(11.0),
-                        t::FAINT,
+                        t::faint(),
                     );
                     ui.allocate_exact_size(egui::vec2(40.0, 34.0), Sense::hover());
-                    ui.label(RichText::new("TITLE").size(11.0).strong().color(t::FAINT));
+                    ui.label(RichText::new("TITLE").size(11.0).strong().color(t::faint()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         ui.allocate_exact_size(egui::vec2(86.0, 34.0), Sense::hover());
-                        ui.label(RichText::new("TIME").size(11.0).strong().color(t::FAINT));
+                        ui.label(RichText::new("TIME").size(11.0).strong().color(t::faint()));
                     });
                 },
             );
             let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
-            ui.painter().rect_filled(rect, 0, t::LINE);
+            ui.painter().rect_filled(rect, 0, t::line());
         });
     ui.add_space(2.0);
 }
@@ -766,7 +766,7 @@ pub fn section_header(ui: &mut Ui, text: &str, action: Option<&str>) -> bool {
         ui.label(
             RichText::new(text)
                 .font(theme::display_semibold(18.0))
-                .color(theme::web::TEXT),
+                .color(theme::web::text()),
         );
         if let Some(label) = action {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -785,7 +785,7 @@ pub fn section_title(ui: &mut Ui, text: &str) {
 }
 
 pub fn page_title(ui: &mut Ui, text: &str, subtitle: Option<&str>) {
-    ui.label(RichText::new(text).font(theme::display(32.0)).color(theme::web::TEXT));
+    ui.label(RichText::new(text).font(theme::display(32.0)).color(theme::web::text()));
     if let Some(s) = subtitle {
         ui.label(RichText::new(s).size(14.0).color(m3(ui.ctx(), ColorRole::OnSurfaceVariant)));
     }
@@ -816,7 +816,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     egui::Panel::left("nav_rail")
         .exact_size(248.0)
         .resizable(false)
-        .frame(egui::Frame::new().fill(theme::web::SIDE).inner_margin(Margin::ZERO))
+        .frame(egui::Frame::new().fill(theme::web::side()).inner_margin(Margin::ZERO))
         .show(ui, |ui| rail(app, ui));
 
     // Top bar over the content only: back, search bar and sync.
@@ -825,7 +825,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .resizable(false)
         .frame(
             egui::Frame::new()
-                .fill(theme::web::BG)
+                .fill(theme::web::bg())
                 .inner_margin(Margin::symmetric(40, 0)),
         )
         .show(ui, |ui| header(app, ui));
@@ -835,7 +835,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
-                .fill(theme::web::BG)
+                .fill(theme::web::bg())
                 .inner_margin(Margin { left: 40, right: 40, top: 16, bottom: bottom_pad }),
         )
         .show(ui, |ui| {
@@ -881,27 +881,27 @@ fn share_check_row(ui: &mut Ui, on: bool, label: &str) -> bool {
         egui::pos2(rect.left() + 2.0, rect.center().y - 8.0),
         egui::vec2(16.0, 16.0),
     );
-    let accent = theme::web::ACCENT;
+    let accent = theme::web::accent();
     ui.painter().rect_filled(
         box_rect,
         CornerRadius::same(4),
-        if on { accent } else { theme::web::SURFACE2 },
+        if on { accent } else { theme::web::surface2() },
     );
     ui.painter().rect_stroke(
         box_rect,
         CornerRadius::same(4),
-        egui::Stroke::new(1.0, if on { accent } else { theme::web::LINE3 }),
+        egui::Stroke::new(1.0, if on { accent } else { theme::web::line3() }),
         egui::StrokeKind::Inside,
     );
     if on {
-        paint_icon(ui, box_rect.shrink(2.0), "check", theme::web::ON_ACCENT);
+        paint_icon(ui, box_rect.shrink(2.0), "check", theme::web::on_accent());
     }
     ui.painter().text(
         egui::pos2(box_rect.right() + 10.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         theme::medium(13.5),
-        theme::web::TEXT,
+        theme::web::text(),
     );
     resp.clicked()
 }
@@ -919,8 +919,8 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                 .order(egui::Order::Foreground)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::web::SURFACE)
-                        .stroke(egui::Stroke::new(1.0, theme::web::LINE2))
+                        .fill(theme::web::surface())
+                        .stroke(egui::Stroke::new(1.0, theme::web::line2()))
                         .corner_radius(CornerRadius::same(16))
                         .inner_margin(Margin::same(18)),
                 )
@@ -929,7 +929,7 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                     ui.label(
                         RichText::new("People you share with can play it, follow it and save a copy. Only people you let edit it can add or remove songs.")
                             .size(13.0)
-                            .color(theme::web::MUTED),
+                            .color(theme::web::muted()),
                     );
                     ui.add_space(10.0);
                     for (val, label, hint, ic) in [
@@ -938,27 +938,27 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                         ("public", "Public", "Everyone on this server can see it.", "globe"),
                     ] {
                         let selected = dlg.visibility == val;
-                        let accent = theme::web::ACCENT;
+                        let accent = theme::web::accent();
                         let resp = egui::Frame::new()
                             .fill(if selected {
                                 Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 26)
                             } else {
-                                theme::web::SURFACE2
+                                theme::web::surface2()
                             })
-                            .stroke(egui::Stroke::new(1.0, if selected { accent } else { theme::web::LINE2 }))
+                            .stroke(egui::Stroke::new(1.0, if selected { accent } else { theme::web::line2() }))
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(Margin::symmetric(12, 9))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    ui.add(icon(ic).size(18.0).color(if selected { accent } else { theme::web::TEXT2 }));
+                                    ui.add(icon(ic).size(18.0).color(if selected { accent } else { theme::web::text2() }));
                                     ui.vertical(|ui| {
                                         ui.label(
                                             RichText::new(label)
                                                 .font(theme::semibold(14.0))
-                                                .color(theme::web::TEXT),
+                                                .color(theme::web::text()),
                                         );
-                                        ui.label(RichText::new(hint).size(12.5).color(theme::web::MUTED));
+                                        ui.label(RichText::new(hint).size(12.5).color(theme::web::muted()));
                                     });
                                 });
                             })
@@ -975,12 +975,12 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                     if dlg.visibility == "shared" {
                         ui.add_space(4.0);
                         if dlg.loading {
-                            ui.label(RichText::new("Loading people…").size(13.0).color(theme::web::MUTED));
+                            ui.label(RichText::new("Loading people…").size(13.0).color(theme::web::muted()));
                         } else if dlg.usernames.is_empty() {
                             ui.label(
                                 RichText::new("There are no other accounts to share with.")
                                     .size(13.0)
-                                    .color(theme::web::MUTED),
+                                    .color(theme::web::muted()),
                             );
                         } else {
                             let names = dlg.usernames.clone();
@@ -1053,8 +1053,8 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                 .order(egui::Order::Foreground)
                 .frame(
                     egui::Frame::new()
-                        .fill(theme::web::SURFACE)
-                        .stroke(egui::Stroke::new(1.0, theme::web::LINE2))
+                        .fill(theme::web::surface())
+                        .stroke(egui::Stroke::new(1.0, theme::web::line2()))
                         .corner_radius(CornerRadius::same(16))
                         .inner_margin(Margin::same(18)),
                 )
@@ -1063,13 +1063,13 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                     ui.label(
                         RichText::new(format!("New name for \"{}\"", dlg.title))
                             .size(13.0)
-                            .color(theme::web::MUTED),
+                            .color(theme::web::muted()),
                     );
                     ui.add_space(6.0);
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut dlg.value)
                             .desired_width(f32::INFINITY)
-                            .text_color(theme::web::TEXT),
+                            .text_color(theme::web::text()),
                     );
                     if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         save = true;
@@ -1123,8 +1123,8 @@ fn mini_player_float(app: &mut App, ctx: &Context) {
         .show(ctx, |ui| {
             ui.set_width(width);
             egui::Frame::new()
-                .fill(theme::web::GLASS)
-                .stroke(egui::Stroke::new(1.0, theme::web::LINE3))
+                .fill(theme::web::glass())
+                .stroke(egui::Stroke::new(1.0, theme::web::line3()))
                 .shadow(shadow)
                 .corner_radius(CornerRadius::same(18))
                 .inner_margin(Margin { left: 12, right: 16, top: 3, bottom: 2 })
@@ -1152,12 +1152,12 @@ fn up_next_float(app: &mut App, ctx: &Context) {
     let max_total = (screen.width() - side - margin * 2.0).clamp(0.0, 620.0);
     let max_inner = (max_total - 26.0).max(0.0);
     let up_w = ctx.fonts_mut(|f| {
-        f.layout_no_wrap("UP NEXT".into(), crate::theme::semibold(10.0), theme::web::ACCENT)
+        f.layout_no_wrap("UP NEXT".into(), crate::theme::semibold(10.0), theme::web::accent())
             .size()
             .x
     });
     let text_w = ctx.fonts_mut(|f| {
-        f.layout_no_wrap(text.clone(), egui::FontId::proportional(12.5), theme::web::TEXT2)
+        f.layout_no_wrap(text.clone(), egui::FontId::proportional(12.5), theme::web::text2())
             .size()
             .x
     });
@@ -1169,8 +1169,8 @@ fn up_next_float(app: &mut App, ctx: &Context) {
         .fixed_pos(pos)
         .show(ctx, |ui| {
             let resp = egui::Frame::new()
-                .fill(theme::web::SURFACE2)
-                .stroke(egui::Stroke::new(1.0, theme::web::LINE2))
+                .fill(theme::web::surface2())
+                .stroke(egui::Stroke::new(1.0, theme::web::line2()))
                 .corner_radius(CornerRadius::same(15))
                 .inner_margin(Margin::symmetric(12, 0))
                 .show(ui, |ui| {
@@ -1178,12 +1178,12 @@ fn up_next_float(app: &mut App, ctx: &Context) {
                     ui.set_height(height - 2.0);
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(RichText::new("UP NEXT").size(10.0).strong().color(theme::web::ACCENT));
+                        ui.label(RichText::new("UP NEXT").size(10.0).strong().color(theme::web::accent()));
                         ui.add(
                             egui::Label::new(
                                 RichText::new(text)
                                     .size(12.5)
-                                    .color(theme::web::TEXT2),
+                                    .color(theme::web::text2()),
                             )
                             .truncate()
                             .selectable(false),
@@ -1229,12 +1229,12 @@ fn header(app: &mut App, ui: &mut Ui) {
         let search_w = (ui.available_width() - right_w).clamp(220.0, 576.0);
         let is_link = CatalogLinks::is_link(&app.search.query);
         let stroke = if is_link {
-            theme::web::ACCENT
+            theme::web::accent()
         } else {
-            theme::web::LINE2
+            theme::web::line2()
         };
         egui::Frame::new()
-            .fill(theme::web::SURFACE)
+            .fill(theme::web::surface())
             .stroke(egui::Stroke::new(1.0, stroke))
             .corner_radius(CornerRadius::same(12))
             .inner_margin(Margin { left: 14, right: 6, top: 0, bottom: 0 })
@@ -1244,9 +1244,9 @@ fn header(app: &mut App, ui: &mut Ui) {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.add(icon(if is_link { "link" } else { "search" }).size(18.0).color(if is_link {
-                        theme::web::ACCENT
+                        theme::web::accent()
                     } else {
-                        theme::web::FAINT
+                        theme::web::faint()
                     }));
                     let empty = app.search.query.is_empty();
                     let reserve = if empty { 82.0 } else { 38.0 };
@@ -1258,9 +1258,9 @@ fn header(app: &mut App, ui: &mut Ui) {
                             .hint_text(
                                 RichText::new("Search, or paste a Spotify or YouTube Music link")
                                     .size(14.0)
-                                    .color(theme::web::FAINT),
+                                    .color(theme::web::faint()),
                             )
-                            .text_color(theme::web::TEXT)
+                            .text_color(theme::web::text())
                             .font(egui::FontId::proportional(14.0))
                             .desired_width((ui.available_width() - reserve).max(60.0)),
                     );
@@ -1280,7 +1280,7 @@ fn header(app: &mut App, ui: &mut Ui) {
                     }
                     if empty {
                         let badge_font = crate::theme::medium(11.0);
-                        let galley = ui.painter().layout_no_wrap("Ctrl K".to_string(), badge_font.clone(), theme::web::FAINT);
+                        let galley = ui.painter().layout_no_wrap("Ctrl K".to_string(), badge_font.clone(), theme::web::faint());
                         let (rect, _) = ui.allocate_exact_size(
                             egui::vec2(galley.size().x + 12.0, 20.0),
                             Sense::hover(),
@@ -1289,10 +1289,10 @@ fn header(app: &mut App, ui: &mut Ui) {
                         ui.painter().rect_stroke(
                             rect,
                             CornerRadius::same(6),
-                            egui::Stroke::new(1.0, theme::web::LINE3),
+                            egui::Stroke::new(1.0, theme::web::line3()),
                             egui::StrokeKind::Inside,
                         );
-                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Ctrl K", badge_font, theme::web::FAINT);
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Ctrl K", badge_font, theme::web::faint());
                     } else {
                         let (r, cr) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
                         if cr.hovered() {
@@ -1300,7 +1300,7 @@ fn header(app: &mut App, ui: &mut Ui) {
                         }
                         ui.put(
                             egui::Rect::from_center_size(r.center(), egui::vec2(16.0, 16.0)),
-                            icon("close").size(16.0).color(if cr.hovered() { theme::web::TEXT } else { theme::web::FAINT }),
+                            icon("close").size(16.0).color(if cr.hovered() { theme::web::text() } else { theme::web::faint() }),
                         );
                         if cr.on_hover_text("Clear search").clicked() {
                             app.search.query.clear();
@@ -1326,12 +1326,12 @@ fn header(app: &mut App, ui: &mut Ui) {
                 resp.on_hover_text("Syncing…");
             } else {
                 if resp.hovered() {
-                    ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::SURFACE2);
+                    ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::surface2());
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 ui.put(
                     egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0)),
-                    icon("sync").size(18.0).color(if resp.hovered() { theme::web::TEXT } else { theme::web::MUTED }),
+                    icon("sync").size(18.0).color(if resp.hovered() { theme::web::text() } else { theme::web::muted() }),
                 );
                 if resp.on_hover_text("Refresh the library from the server").clicked() {
                     app.start_sync(ui.ctx(), true);
@@ -1368,17 +1368,17 @@ fn flat_icon_button_sized(
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), sense);
     let hovered = enabled && resp.hovered();
     if hovered {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::SURFACE2);
+        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::surface2());
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let color = if !enabled {
-        theme::web::FAINT
+        theme::web::faint()
     } else if active {
-        theme::web::ACCENT
+        theme::web::accent()
     } else if hovered {
-        theme::web::TEXT
+        theme::web::text()
     } else {
-        theme::web::TEXT2
+        theme::web::text2()
     };
     let ir = egui::Rect::from_center_size(rect.center(), egui::vec2(icon_size, icon_size));
     paint_icon(ui, ir, icon_name, color);
@@ -1391,15 +1391,15 @@ fn nav_row(ui: &mut Ui, active: bool, label: &str, icon_name: &str, badge: Optio
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 40.0), Sense::click());
     if active {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::SURFACE2);
+        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::surface2());
     } else if resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(0x16, 0x17, 0x1a));
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let icon_color = if active { theme::web::ACCENT } else { theme::web::MUTED };
-    let text_color = if active { theme::web::TEXT } else { theme::web::MUTED };
+    let icon_color = if active { theme::web::accent() } else { theme::web::muted() };
+    let text_color = if active { theme::web::text() } else { theme::web::muted() };
     let icon_rect = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 11.0), egui::vec2(18.0, 18.0));
     paint_icon(ui, icon_rect, icon_name, icon_color);
     ui.painter().text(
@@ -1415,13 +1415,13 @@ fn nav_row(ui: &mut Ui, active: bool, label: &str, icon_name: &str, badge: Optio
             egui::pos2(rect.right() - 10.0 - 26.0, rect.center().y - 10.0),
             egui::vec2(26.0, 20.0),
         );
-        ui.painter().rect_filled(pill, CornerRadius::same(10), theme::web::ACCENT);
+        ui.painter().rect_filled(pill, CornerRadius::same(10), theme::web::accent());
         ui.painter().text(
             pill.center(),
             egui::Align2::CENTER_CENTER,
             text,
             egui::FontId::proportional(11.0),
-            theme::web::ON_ACCENT,
+            theme::web::on_accent(),
         );
     }
     resp.clicked()
@@ -1496,12 +1496,12 @@ fn rail(app: &mut App, ui: &mut Ui) {
         egui::Align2::LEFT_CENTER,
         "Downtify",
         theme::display(19.0),
-        theme::web::TEXT,
+        theme::web::text(),
     );
     ui.painter().hline(
         brand_rect.x_range(),
         brand_rect.bottom() - 0.5,
-        egui::Stroke::new(1.0, theme::web::LINE),
+        egui::Stroke::new(1.0, theme::web::line()),
     );
 
     let pending_server = app
@@ -1554,14 +1554,14 @@ fn rail(app: &mut App, ui: &mut Ui) {
                                 ui.label(
                                     RichText::new("PLAYLISTS")
                                         .font(theme::semibold(11.0))
-                                        .color(theme::web::FAINT),
+                                        .color(theme::web::faint()),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let see_all = ui.add(
                                         egui::Label::new(
                                             RichText::new("See all")
                                                 .font(theme::semibold(12.0))
-                                                .color(theme::web::FAINT),
+                                                .color(theme::web::faint()),
                                         )
                                         .sense(Sense::click()),
                                     );
@@ -1621,7 +1621,7 @@ fn rail(app: &mut App, ui: &mut Ui) {
                         format!("{} · {}", session.username, server)
                     };
                     ui.add(
-                        egui::Label::new(RichText::new(label).size(11.0).color(theme::web::FAINT))
+                        egui::Label::new(RichText::new(label).size(11.0).color(theme::web::faint()))
                             .truncate()
                             .selectable(false),
                     );
@@ -1630,7 +1630,7 @@ fn rail(app: &mut App, ui: &mut Ui) {
                     ui.label(
                         RichText::new("ffplay not found: audio is off")
                             .size(11.0)
-                            .color(theme::web::DANGER),
+                            .color(theme::web::danger()),
                     );
                 }
                 if nav_row(ui, app.route == Route::About, "About", "info", None) {
@@ -1644,7 +1644,7 @@ fn rail(app: &mut App, ui: &mut Ui) {
                 }
                 ui.add_space(6.0);
                 let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().rect_filled(r, CornerRadius::ZERO, theme::web::LINE);
+                ui.painter().rect_filled(r, CornerRadius::ZERO, theme::web::line());
                 ui.add_space(6.0);
             });
     });
@@ -1684,7 +1684,7 @@ fn rail_playlist_row(
                         egui::Label::new(
                             RichText::new(title)
                                 .font(theme::medium(13.0))
-                                .color(theme::web::TEXT2),
+                                .color(theme::web::text2()),
                         )
                         .truncate()
                         .selectable(false),
@@ -1692,7 +1692,7 @@ fn rail_playlist_row(
                     ui.label(
                         RichText::new(format!("{count} songs"))
                             .font(egui::FontId::proportional(11.0))
-                            .color(theme::web::FAINT),
+                            .color(theme::web::faint()),
                     );
                 });
             });
@@ -1913,7 +1913,7 @@ fn transport(app: &mut App, ui: &mut Ui, plan: MiniPlan) {
     } else if resp.hovered() {
         Color32::from_white_alpha(240)
     } else {
-        theme::web::INVERT
+        theme::web::invert()
     };
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, bg);
     let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
@@ -1926,10 +1926,10 @@ fn transport(app: &mut App, ui: &mut Ui, plan: MiniPlan) {
         child.add(
             egui::Spinner::new()
                 .size(16.0)
-                .color(theme::web::ON_INVERT),
+                .color(theme::web::on_invert()),
         );
     } else {
-        paint_icon(ui, icon_rect, play_icon, theme::web::ON_INVERT);
+        paint_icon(ui, icon_rect, play_icon, theme::web::on_invert());
     }
     if resp.on_hover_text(play_label).clicked() {
         app.player.toggle();
@@ -2065,7 +2065,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                         let title_w = (text_w - bars_space).max(12.0);
                         let title_font = theme::semibold(14.0);
                         let title_text = fit_text_width(ui, &title_full, &title_font, title_w);
-                        let title_galley = ui.painter().layout_no_wrap(title_text, title_font, theme::web::TEXT);
+                        let title_galley = ui.painter().layout_no_wrap(title_text, title_font, theme::web::text());
                         let (title_rect, title_resp) = ui.allocate_exact_size(
                             egui::vec2(text_w, 20.0),
                             Sense::click(),
@@ -2073,7 +2073,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                         ui.painter().galley(
                             egui::pos2(title_rect.left(), title_rect.center().y - title_galley.size().y / 2.0),
                             title_galley.clone(),
-                            theme::web::TEXT,
+                            theme::web::text(),
                         );
                         if show_bars {
                             let bx = title_rect.left() + title_galley.size().x + 8.0;
@@ -2098,7 +2098,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                         };
                         let sub_font = egui::FontId::proportional(12.0);
                         let sub_text = fit_text_width(ui, &sub, &sub_font, text_w);
-                        let sub_galley = ui.painter().layout_no_wrap(sub_text, sub_font, theme::web::MUTED);
+                        let sub_galley = ui.painter().layout_no_wrap(sub_text, sub_font, theme::web::muted());
                         let (sub_rect, sub_resp) = ui.allocate_exact_size(
                             egui::vec2(text_w, 16.0),
                             Sense::click(),
@@ -2106,7 +2106,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                         ui.painter().galley(
                             egui::pos2(sub_rect.left(), sub_rect.center().y - sub_galley.size().y / 2.0),
                             sub_galley,
-                            theme::web::MUTED,
+                            theme::web::muted(),
                         );
                         if sub_resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2144,11 +2144,11 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                     let more = ui.add(
                         MaterialIconButton::standard("more_vert")
                             .label("More controls")
-                            .icon_color(theme::web::TEXT2),
+                            .icon_color(theme::web::text2()),
                     );
                     egui::Popup::menu(&more).show(|ui| {
                         ui.set_min_width(196.0);
-                        let item_color = theme::web::TEXT2;
+                        let item_color = theme::web::text2();
                         let mut entry = |ui: &mut Ui, label: &str, ic: &str| -> bool {
                             ui.add(MaterialButton::text(label).leading_icon(ic).text_color(item_color))
                                 .clicked()
@@ -2161,7 +2161,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                                     format_position(app.player.duration_ms)
                                 ))
                                 .size(12.0)
-                                .color(theme::web::MUTED),
+                                .color(theme::web::muted()),
                             );
                             ui.separator();
                         }
@@ -2235,9 +2235,9 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                                 app,
                                 ui,
                                 64.0,
-                                theme::web::MUTED,
-                                theme::web::TEXT,
-                                theme::web::TEXT,
+                                theme::web::muted(),
+                                theme::web::text(),
+                                theme::web::text(),
                             );
                         },
                     );
@@ -2267,7 +2267,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                     let galley = ui.painter().layout_no_wrap(
                         text,
                         clock_font,
-                        theme::web::MUTED,
+                        theme::web::muted(),
                     );
                     ui.painter().galley(
                         egui::pos2(
@@ -2275,7 +2275,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                             crect.center().y - galley.size().y / 2.0,
                         ),
                         galley,
-                        theme::web::MUTED,
+                        theme::web::muted(),
                     );
                 }
             },
@@ -2285,9 +2285,9 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
         ui,
         app.player.progress(),
         13.0,
-        theme::web::RAISED,
-        theme::web::TEXT,
-        theme::web::TEXT,
+        theme::web::raised(),
+        theme::web::text(),
+        theme::web::text(),
         4.0,
     ) {
         seek_frac = Some(f);

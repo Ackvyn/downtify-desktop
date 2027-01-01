@@ -25,14 +25,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         ui.label(
             RichText::new("Queue")
                 .font(crate::theme::display(32.0))
-                .color(theme::web::TEXT),
+                .color(theme::web::text()),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             if app.queue_loading {
                 ui.add(MaterialProgress::circular().indeterminate(true));
             } else if ui
-                .add(MaterialIconButton::standard("refresh").label("Refresh").icon_color(theme::web::MUTED))
+                .add(MaterialIconButton::standard("refresh").label("Refresh").icon_color(theme::web::muted()))
                 .on_hover_text("Refresh the queue")
                 .clicked()
             {
@@ -40,7 +40,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
             if !app.queue_jobs.is_empty()
                 && ui
-                    .add(MaterialButton::text("Clear all").leading_icon("delete_sweep").text_color(theme::web::DANGER))
+                    .add(MaterialButton::text("Clear all").leading_icon("delete_sweep").text_color(theme::web::danger()))
                     .clicked()
             {
                 app.queue_clear_all(ui.ctx());
@@ -50,7 +50,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     .add(
                         MaterialButton::text(format!("Clear done ({done_count})"))
                             .leading_icon("done_all")
-                            .text_color(theme::web::TEXT2),
+                            .text_color(theme::web::text2()),
                     )
                     .clicked()
             {
@@ -61,7 +61,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     .add(
                         MaterialButton::text(format!("Retry failed ({failed_count})"))
                             .leading_icon("refresh")
-                            .text_color(theme::web::TEXT2),
+                            .text_color(theme::web::text2()),
                     )
                     .clicked()
             {
@@ -82,7 +82,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     ui.label(
         RichText::new("Downloads on the server")
             .font(crate::theme::semibold(16.0))
-            .color(theme::web::TEXT),
+            .color(theme::web::text()),
     );
     ui.add_space(6.0);
 
@@ -174,7 +174,7 @@ fn job_row(app: &mut App, ui: &mut Ui, job: &ServerJob) {
     let mut remove = false;
     let mut retry = false;
     let frame = egui::Frame::new()
-        .fill(theme::web::SURFACE)
+        .fill(theme::web::surface())
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(12, 4))
         .show(ui, |ui| {
@@ -188,7 +188,7 @@ fn job_row(app: &mut App, ui: &mut Ui, job: &ServerJob) {
                     Layout::top_down(Align::LEFT),
                     |ui| {
                         ui.add(
-                            egui::Label::new(RichText::new(&job.title).size(14.0).strong().color(theme::web::TEXT))
+                            egui::Label::new(RichText::new(&job.title).size(14.0).strong().color(theme::web::text()))
                                 .truncate()
                                 .selectable(false),
                         );
@@ -267,14 +267,14 @@ fn job_row(app: &mut App, ui: &mut Ui, job: &ServerJob) {
         ui.set_min_width(220.0);
         if job.status == ServerJobStatus::Error
             && ui
-                .add(MaterialButton::text("Retry download").leading_icon("refresh").text_color(theme::web::TEXT2))
+                .add(MaterialButton::text("Retry download").leading_icon("refresh").text_color(theme::web::text2()))
                 .clicked()
         {
             retry = true;
             ui.close();
         }
         if ui
-            .add(MaterialButton::text("Remove from queue").leading_icon("delete").text_color(theme::web::DANGER))
+            .add(MaterialButton::text("Remove from queue").leading_icon("delete").text_color(theme::web::danger()))
             .clicked()
         {
             remove = true;
@@ -302,7 +302,7 @@ fn show_local_jobs(app: &mut App, ui: &mut Ui) {
         ui.label(
             RichText::new("Downloads on this computer")
                 .font(crate::theme::semibold(16.0))
-                .color(theme::web::TEXT),
+                .color(theme::web::text()),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let finished = done + failed;
@@ -311,7 +311,7 @@ fn show_local_jobs(app: &mut App, ui: &mut Ui) {
                     .add(
                         MaterialButton::text(format!("Clear finished ({finished})"))
                             .leading_icon("done_all")
-                            .text_color(theme::web::TEXT2),
+                            .text_color(theme::web::text2()),
                     )
                     .clicked()
             {
@@ -388,7 +388,7 @@ fn show_local_jobs(app: &mut App, ui: &mut Ui) {
 
 fn local_job_row(ui: &mut Ui, job: &LocalJob) {
     egui::Frame::new()
-        .fill(theme::web::SURFACE)
+        .fill(theme::web::surface())
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
@@ -439,7 +439,7 @@ fn local_job_row(ui: &mut Ui, job: &LocalJob) {
                     |ui| {
                         ui.set_width(text_w);
                         ui.add(
-                            egui::Label::new(RichText::new(&job.title).size(14.0).strong().color(theme::web::TEXT))
+                            egui::Label::new(RichText::new(&job.title).size(14.0).strong().color(theme::web::text()))
                                 .truncate()
                                 .selectable(false),
                         );

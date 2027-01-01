@@ -806,7 +806,7 @@ pub struct App {
     pub queue_jobs: Vec<ServerJob>,
     pub last_frame: Instant,
     pub last_audio_token: u64,
-    pub applied_theme: Option<(bool, bool)>,
+    pub applied_theme: Option<(bool, bool, crate::model::AppFont)>,
     pub tx: Sender<Msg>,
     pub rx: Receiver<Msg>,
     pub last_server_search_input: Instant,
@@ -1081,9 +1081,10 @@ impl App {
             }
         };
         let amoled = self.store.settings.amoled && dark;
-        if self.applied_theme != Some((dark, amoled)) {
-            theme::apply(ctx, dark, amoled);
-            self.applied_theme = Some((dark, amoled));
+        let font = self.store.settings.font;
+        if self.applied_theme != Some((dark, amoled, font)) {
+            theme::apply(ctx, dark, amoled, font);
+            self.applied_theme = Some((dark, amoled, font));
         }
     }
 

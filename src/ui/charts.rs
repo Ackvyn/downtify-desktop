@@ -16,7 +16,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         ui.label(
             RichText::new("Charts")
                 .font(crate::theme::display(32.0))
-                .color(crate::theme::web::TEXT),
+                .color(crate::theme::web::text()),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if app.chart_loading {

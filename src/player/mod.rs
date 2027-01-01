@@ -4,6 +4,7 @@
 pub mod remote;
 
 use crate::model::{ListenCounter, PlayQueue, PlaybackContext, Track};
+use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
@@ -530,19 +531,40 @@ pub struct AudioBackend {
     /// The yt-dlp process that feeds a streamed song into ffplay, when used.
     feeder: Option<Child>,
     clock: Arc<AudioClock>,
+    /// The ffplay program: a copy bundled beside the app or the one on PATH.
+    ffplay: Option<PathBuf>,
     pub available: bool,
 }
 
 impl AudioBackend {
     pub fn new() -> Self {
-        let available = Command::new("ffplay")
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
+        let ffplay = crate::local::find_ffplay();
+        let available = ffplay
+            .as_ref()
+            .map(|p| {
+                Command::new(p)
+                    .arg("-version")
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+            })
             .unwrap_or(false);
-        AudioBackend { child: None, feeder: None, clock: Arc::new(AudioClock::new()), available }
+        AudioBackend {
+            child: None,
+            feeder: None,
+            clock: Arc::new(AudioClock::new()),
+            ffplay,
+            available,
+        }
+    }
+
+    fn ffplay_command(&self) -> Result<Command, String> {
+        match &self.ffplay {
+            Some(path) => Ok(Command::new(path)),
+            None => Err("ffplay (FFmpeg) was not found. Install FFmpeg to hear audio.".into()),
+        }
     }
 
     pub fn stop(&mut self) {
@@ -590,7 +612,7 @@ impl AudioBackend {
             return Err("ffplay (FFmpeg) was not found. Install FFmpeg to hear audio.".into());
         }
         self.clock = Arc::new(AudioClock::new());
-        let mut cmd = Command::new("ffplay");
+        let mut cmd = self.ffplay_command()?;
         cmd.arg("-nodisp")
             .arg("-autoexit")
             .arg("-loglevel")
@@ -642,7 +664,7 @@ impl AudioBackend {
         let start_s = start_ms.max(0) as f64 / 1000.0;
         self.clock = Arc::new(AudioClock::new());
         if let Some(path) = crate::player::remote::cached_file(video_id) {
-            let mut cmd = Command::new("ffplay");
+            let mut cmd = self.ffplay_command()?;
             cmd.arg("-nodisp")
                 .arg("-autoexit")
                 .arg("-loglevel")
@@ -675,7 +697,7 @@ impl AudioBackend {
             let _ = feeder.wait();
             return Err("The audio helper gave no stream.".into());
         };
-        let mut cmd = Command::new("ffplay");
+        let mut cmd = self.ffplay_command()?;
         cmd.arg("-nodisp")
             .arg("-autoexit")
             .arg("-loglevel")

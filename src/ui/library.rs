@@ -24,7 +24,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     ui.label(
         RichText::new("Library")
             .font(crate::theme::display(32.0))
-            .color(crate::theme::web::TEXT),
+            .color(crate::theme::web::text()),
     );
     ui.add_space(2.0);
     ui.label(
@@ -204,12 +204,12 @@ fn playlist_section(
         ui.label(
             RichText::new(title)
                 .font(crate::theme::display_semibold(18.0))
-                .color(crate::theme::web::TEXT),
+                .color(crate::theme::web::text()),
         );
-        ui.label(RichText::new(total.to_string()).size(13.0).color(crate::theme::web::MUTED));
+        ui.label(RichText::new(total.to_string()).size(13.0).color(crate::theme::web::muted()));
     });
     if !hint.is_empty() {
-        ui.label(RichText::new(hint).size(12.5).color(crate::theme::web::MUTED));
+        ui.label(RichText::new(hint).size(12.5).color(crate::theme::web::muted()));
     }
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
@@ -416,7 +416,7 @@ fn collection_header(
         ui.add_space(16.0);
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - 8.0).max(260.0));
-            ui.label(RichText::new(title).font(crate::theme::display(30.0)).color(crate::theme::web::TEXT));
+            ui.label(RichText::new(title).font(crate::theme::display(30.0)).color(crate::theme::web::text()));
             ui.label(RichText::new(subtitle).size(13.0).color(m3(ui.ctx(), ColorRole::OnSurfaceVariant)));
             ui.add_space(10.0);
             let enabled = track_count > 0;
@@ -650,7 +650,7 @@ pub fn playlist_page(app: &mut App, ui: &mut Ui, name: &str) {
                 }
                 PlaylistLocalState::Downloaded => {
                     egui::Frame::new()
-                        .fill(crate::theme::web::SURFACE2)
+                        .fill(crate::theme::web::surface2())
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(egui::Margin::symmetric(10, 6))
                         .show(ui, |ui| {
@@ -661,7 +661,7 @@ pub fn playlist_page(app: &mut App, ui: &mut Ui, name: &str) {
                                     RichText::new("Downloaded")
                                         .size(13.0)
                                         .strong()
-                                        .color(crate::theme::web::TEXT),
+                                        .color(crate::theme::web::text()),
                                 );
                             });
                         })

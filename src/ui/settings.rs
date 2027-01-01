@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 fn divider(ui: &mut Ui) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0, t::LINE);
+    ui.painter().rect_filled(rect, 0, t::line());
 }
 
 fn web_switch(ui: &mut Ui, on: &mut bool) -> bool {
@@ -30,10 +30,10 @@ fn web_switch(ui: &mut Ui, on: &mut bool) -> bool {
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let track = if *on { t::ACCENT } else { t::RAISED };
+    let track = if *on { t::accent() } else { t::raised() };
     ui.painter().rect_filled(rect, CornerRadius::same(11), track);
     if !*on {
-        ui.painter().rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, t::LINE3), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, t::line3()), egui::StrokeKind::Inside);
     }
     let cx = if *on { rect.right() - 11.0 } else { rect.left() + 11.0 };
     ui.painter().circle_filled(egui::pos2(cx, rect.center().y), 8.0, Color32::WHITE);
@@ -42,10 +42,10 @@ fn web_switch(ui: &mut Ui, on: &mut bool) -> bool {
 
 fn group(ui: &mut Ui, title: &str, desc: &str, add: impl FnOnce(&mut Ui)) {
     if !title.is_empty() {
-        ui.label(RichText::new(title).font(crate::theme::display_semibold(16.0)).color(t::TEXT));
+        ui.label(RichText::new(title).font(crate::theme::display_semibold(16.0)).color(t::text()));
     }
     if !desc.is_empty() {
-        ui.label(RichText::new(desc).size(13.0).color(t::MUTED));
+        ui.label(RichText::new(desc).size(13.0).color(t::muted()));
     }
     if !title.is_empty() || !desc.is_empty() {
         ui.add_space(6.0);
@@ -53,8 +53,8 @@ fn group(ui: &mut Ui, title: &str, desc: &str, add: impl FnOnce(&mut Ui)) {
     let w = ui.available_width();
     ui.set_width(w);
     egui::Frame::new()
-        .fill(t::SURFACE)
-        .stroke(Stroke::new(1.0, t::LINE2))
+        .fill(t::surface())
+        .stroke(Stroke::new(1.0, t::line2()))
         .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::symmetric(0, 0))
         .show(ui, |ui| {
@@ -78,10 +78,10 @@ fn setting_row(ui: &mut Ui, label: &str, desc: &str, add: impl FnOnce(&mut Ui)) 
                     Layout::top_down(Align::LEFT),
                     |ui| {
                         ui.set_width(left_w);
-                        ui.label(RichText::new(label).font(crate::theme::semibold(14.0)).color(t::TEXT));
+                        ui.label(RichText::new(label).font(crate::theme::semibold(14.0)).color(t::text()));
                         if !desc.is_empty() {
                             ui.add_space(1.0);
-                            ui.label(RichText::new(desc).size(13.0).color(t::MUTED));
+                            ui.label(RichText::new(desc).size(13.0).color(t::muted()));
                         }
                     },
                 );
@@ -96,10 +96,10 @@ fn stacked_row(ui: &mut Ui, label: &str, desc: &str, add: impl FnOnce(&mut Ui)) 
         .inner_margin(Margin::symmetric(20, 13))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(label).font(crate::theme::semibold(14.0)).color(t::TEXT));
+            ui.label(RichText::new(label).font(crate::theme::semibold(14.0)).color(t::text()));
             if !desc.is_empty() {
                 ui.add_space(1.0);
-                ui.label(RichText::new(desc).size(13.0).color(t::MUTED));
+                ui.label(RichText::new(desc).size(13.0).color(t::muted()));
             }
             ui.add_space(8.0);
             add(ui);
@@ -112,9 +112,9 @@ fn notice(ui: &mut Ui, msg: &str, ok: bool) {
     if msg.is_empty() {
         return;
     }
-    let color = if ok { t::ACCENT } else { t::DANGER };
+    let color = if ok { t::accent() } else { t::danger() };
     egui::Frame::new()
-        .fill(t::SURFACE2)
+        .fill(t::surface2())
         .stroke(Stroke::new(1.0, color.gamma_multiply(0.45)))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(14, 10))
@@ -147,7 +147,7 @@ fn text_input(ui: &mut Ui, value: &mut String, hint: &str, password: bool, width
             .hint_text(hint)
             .password(password)
             .margin(Margin::symmetric(10, 8))
-            .text_color(t::TEXT)
+            .text_color(t::text())
             .desired_width(width),
     );
     resp.changed()
@@ -185,7 +185,7 @@ fn avatar(ui: &mut Ui, name: &str, size: f32) {
         egui::Align2::CENTER_CENTER,
         initial,
         crate::theme::semibold(size * 0.4),
-        t::ACCENT,
+        t::accent(),
     );
 }
 
@@ -196,15 +196,15 @@ fn role_label(role: &str) -> &'static str {
 fn nav_item(ui: &mut Ui, active: bool, icon_name: &str, label: &str) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::click());
     if active {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), t::SURFACE2);
+        ui.painter().rect_filled(rect, CornerRadius::same(10), t::surface2());
     } else if resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::from_rgba_unmultiplied(255, 255, 255, 8));
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let icon_color = if active { t::ACCENT } else { t::MUTED };
-    let text_color = if active { t::TEXT } else { t::MUTED };
+    let icon_color = if active { t::accent() } else { t::muted() };
+    let text_color = if active { t::text() } else { t::muted() };
     let icon_rect = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 11.0), egui::vec2(18.0, 18.0));
     paint_icon(ui, icon_rect, icon_name, icon_color);
     ui.painter().text(
@@ -236,7 +236,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.ensure_server_settings(&ctx);
     }
 
-    ui.label(RichText::new("Settings").font(crate::theme::display(32.0)).color(t::TEXT));
+    ui.label(RichText::new("Settings").font(crate::theme::display(32.0)).color(t::text()));
     ui.label(
         RichText::new("Your account, the desktop client, and (for admins) the server.")
             .size(13.0)
@@ -303,7 +303,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 fn updates(app: &mut App, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
-    ui.label(RichText::new("UPDATES").size(10.5).strong().color(t::FAINT));
+    ui.label(RichText::new("UPDATES").size(10.5).strong().color(t::faint()));
     ui.add_space(6.0);
 
     let status = app.update.status.clone();
@@ -439,18 +439,18 @@ fn updates(app: &mut App, ui: &mut Ui) {
 fn progress_bar(ui: &mut Ui, frac: f32) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 6.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(3), t::RAISED);
+    ui.painter().rect_filled(rect, CornerRadius::same(3), t::raised());
     let fill = egui::Rect::from_min_size(
         rect.min,
         egui::vec2(rect.width() * frac.clamp(0.0, 1.0), 6.0),
     );
-    ui.painter().rect_filled(fill, CornerRadius::same(3), t::ACCENT);
+    ui.painter().rect_filled(fill, CornerRadius::same(3), t::accent());
 }
 
 fn modal_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(t::SURFACE)
-        .stroke(Stroke::new(1.0, t::LINE2))
+        .fill(t::surface())
+        .stroke(Stroke::new(1.0, t::line2()))
         .corner_radius(CornerRadius::same(16))
         .inner_margin(Margin::same(20))
 }
@@ -468,7 +468,7 @@ fn clean_inline_markdown(text: &str) -> String {
 
 fn release_notes_ui(ui: &mut Ui, notes: &str) {
     egui::Frame::new()
-        .fill(t::SURFACE2)
+        .fill(t::surface2())
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(14, 12))
         .show(ui, |ui| {
@@ -480,7 +480,7 @@ fn release_notes_ui(ui: &mut Ui, notes: &str) {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if notes.trim().is_empty() {
-                        ui.label(RichText::new("A new release is ready.").size(13.0).color(t::MUTED));
+                        ui.label(RichText::new("A new release is ready.").size(13.0).color(t::muted()));
                         return;
                     }
                     for line in notes.lines() {
@@ -490,18 +490,18 @@ fn release_notes_ui(ui: &mut Ui, notes: &str) {
                             continue;
                         }
                         if let Some(h) = trimmed.strip_prefix("### ") {
-                            ui.label(RichText::new(clean_inline_markdown(h)).font(crate::theme::semibold(14.0)).color(t::TEXT));
+                            ui.label(RichText::new(clean_inline_markdown(h)).font(crate::theme::semibold(14.0)).color(t::text()));
                         } else if let Some(h) = trimmed.strip_prefix("## ") {
-                            ui.label(RichText::new(clean_inline_markdown(h)).font(crate::theme::semibold(15.0)).color(t::TEXT));
+                            ui.label(RichText::new(clean_inline_markdown(h)).font(crate::theme::semibold(15.0)).color(t::text()));
                         } else if let Some(h) = trimmed.strip_prefix("# ") {
-                            ui.label(RichText::new(clean_inline_markdown(h)).font(crate::theme::semibold(16.0)).color(t::TEXT));
+                            ui.label(RichText::new(clean_inline_markdown(h)).font(crate::theme::semibold(16.0)).color(t::text()));
                         } else if let Some(item) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
                             ui.horizontal_top(|ui| {
-                                ui.label(RichText::new("•").size(13.0).color(t::MUTED));
-                                ui.add(egui::Label::new(RichText::new(clean_inline_markdown(item)).size(13.0).color(t::TEXT2)).wrap());
+                                ui.label(RichText::new("•").size(13.0).color(t::muted()));
+                                ui.add(egui::Label::new(RichText::new(clean_inline_markdown(item)).size(13.0).color(t::text2())).wrap());
                             });
                         } else {
-                            ui.add(egui::Label::new(RichText::new(clean_inline_markdown(trimmed)).size(13.0).color(t::TEXT2)).wrap());
+                            ui.add(egui::Label::new(RichText::new(clean_inline_markdown(trimmed)).size(13.0).color(t::text2())).wrap());
                         }
                     }
                 });
@@ -541,7 +541,7 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                 _ => "Downtify update".to_string(),
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(heading).font(crate::theme::display_semibold(20.0)).color(t::TEXT));
+                ui.label(RichText::new(heading).font(crate::theme::display_semibold(20.0)).color(t::text()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(MaterialIconButton::standard("x").compact().label("Close")).clicked() {
                         close = true;
@@ -557,7 +557,7 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                             ui.label(
                                 RichText::new(format!("Download size: {}", format_bytes(asset.size as f64)))
                                     .size(12.5)
-                                    .color(t::MUTED),
+                                    .color(t::muted()),
                             );
                             ui.add_space(6.0);
                         }
@@ -568,7 +568,7 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                         ui.label(
                             RichText::new("The AppImage downloads, checks its checksum, and replaces itself. Restart after it finishes.")
                                 .size(12.5)
-                                .color(t::MUTED),
+                                .color(t::muted()),
                         );
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
@@ -583,7 +583,7 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                         ui.label(
                             RichText::new("Automatic install works in the Linux AppImage build. Use the release page for other builds.")
                                 .size(12.5)
-                                .color(t::MUTED),
+                                .color(t::muted()),
                         );
                         ui.add_space(8.0);
                         if !release.html_url.is_empty() {
@@ -604,7 +604,7 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                     ui.label(
                         RichText::new(format!("Downloading v{}… {pct}", release.version))
                             .size(13.0)
-                            .color(t::TEXT2),
+                            .color(t::text2()),
                     );
                     ui.add_space(8.0);
                     progress_bar(ui, if *progress >= 0.0 { *progress } else { 0.35 });
@@ -612,14 +612,14 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                     ui.label(
                         RichText::new("The checksum is checked before the AppImage is replaced.")
                             .size(12.5)
-                            .color(t::MUTED),
+                            .color(t::muted()),
                     );
                 }
                 UpdateStatus::Installed(release) => {
                     ui.label(
                         RichText::new(format!("v{} is installed. Restart Downtify to use the new version.", release.version))
                             .size(13.0)
-                            .color(t::TEXT2),
+                            .color(t::text2()),
                     );
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
@@ -632,7 +632,7 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                     });
                 }
                 UpdateStatus::Error(err) => {
-                    ui.label(RichText::new(err).size(13.0).color(t::DANGER));
+                    ui.label(RichText::new(err).size(13.0).color(t::danger()));
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         if ui.add(MaterialButton::filled("Try again")).clicked() {
@@ -644,7 +644,7 @@ fn update_dialog(app: &mut App, ctx: &egui::Context) {
                     });
                 }
                 _ => {
-                    ui.label(RichText::new("No update is ready right now.").size(13.0).color(t::MUTED));
+                    ui.label(RichText::new("No update is ready right now.").size(13.0).color(t::muted()));
                     ui.add_space(10.0);
                     if ui.add(MaterialButton::outlined("Close")).clicked() {
                         close = true;
@@ -683,7 +683,7 @@ fn history_dialog(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.set_width(520.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Version history").font(crate::theme::display_semibold(20.0)).color(t::TEXT));
+                ui.label(RichText::new("Version history").font(crate::theme::display_semibold(20.0)).color(t::text()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add(MaterialIconButton::standard("x").compact().label("Close")).clicked() {
                         close = true;
@@ -696,12 +696,12 @@ fn history_dialog(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(18.0);
                     ui.horizontal(|ui| {
                         ui.add(egui_material3::MaterialProgress::circular().indeterminate(true).size(egui::vec2(16.0, 16.0)));
-                        ui.label(RichText::new("Checking GitHub releases…").size(13.0).color(t::MUTED));
+                        ui.label(RichText::new("Checking GitHub releases…").size(13.0).color(t::muted()));
                     });
                     ui.add_space(18.0);
                 }
                 ReleaseHistoryState::Error(err) => {
-                    ui.label(RichText::new(err).size(13.0).color(t::DANGER));
+                    ui.label(RichText::new(err).size(13.0).color(t::danger()));
                     ui.add_space(10.0);
                     if ui.add(MaterialButton::filled("Retry")).clicked() {
                         retry = true;
@@ -709,7 +709,7 @@ fn history_dialog(app: &mut App, ctx: &egui::Context) {
                 }
                 ReleaseHistoryState::Loaded(releases) => {
                     if releases.is_empty() {
-                        ui.label(RichText::new("No releases found on GitHub.").size(13.0).color(t::MUTED));
+                        ui.label(RichText::new("No releases found on GitHub.").size(13.0).color(t::muted()));
                     } else {
                         egui::ScrollArea::vertical()
                             .id_salt("version-history-scroll")
@@ -722,17 +722,17 @@ fn history_dialog(app: &mut App, ctx: &egui::Context) {
                                         ui.label(
                                             RichText::new(&release.tag_name)
                                                 .font(crate::theme::semibold(15.0))
-                                                .color(t::ACCENT),
+                                                .color(t::accent()),
                                         );
                                         if release.prerelease {
-                                            ui.label(RichText::new("pre-release").size(11.5).color(t::MUTED));
+                                            ui.label(RichText::new("pre-release").size(11.5).color(t::muted()));
                                         }
                                         if !release.published_at.is_empty() {
                                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                 ui.label(
                                                     RichText::new(release.published_at.get(..10).unwrap_or(&release.published_at))
                                                         .size(12.0)
-                                                        .color(t::MUTED),
+                                                        .color(t::muted()),
                                                 );
                                             });
                                         }
@@ -785,7 +785,7 @@ fn general(app: &mut App, ui: &mut Ui) {
     if !app.account.loaded {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Loading your account…").size(13.0).color(t::MUTED));
+            ui.label(RichText::new("Loading your account…").size(13.0).color(t::muted()));
         });
         ui.add_space(12.0);
     }
@@ -811,12 +811,12 @@ fn general(app: &mut App, ui: &mut Ui) {
                         ui.label(
                             RichText::new(if username.is_empty() { "Paired device" } else { &username })
                                 .font(crate::theme::semibold(14.0))
-                                .color(t::TEXT),
+                                .color(t::text()),
                         );
                         ui.label(
                             RichText::new(format!("{} · {}", role_label(&role), if server_name.is_empty() { "Server" } else { &server_name }))
                                 .size(12.0)
-                                .color(t::MUTED),
+                                .color(t::muted()),
                         );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -838,7 +838,7 @@ fn general(app: &mut App, ui: &mut Ui) {
             });
     });
 
-    ui.label(RichText::new("PLAYER & LIBRARY").size(10.5).strong().color(t::FAINT));
+    ui.label(RichText::new("PLAYER & LIBRARY").size(10.5).strong().color(t::faint()));
     ui.add_space(6.0);
     group(ui, "Your preferences", "These apply on this computer at once and are saved to your account when the server allows it.", |ui| {
         pref_toggle(app, ui, "Show lyrics", "Show the lyrics tab in Now Playing.", Pref::ShowLyrics);
@@ -858,7 +858,7 @@ fn general(app: &mut App, ui: &mut Ui) {
         ui.label(
             RichText::new("Server settings (downloads, sources, Navidrome) are for the server admin on the web page.")
                 .size(12.0)
-                .color(t::FAINT),
+                .color(t::faint()),
         );
     }
 }
@@ -906,34 +906,34 @@ fn storage_row(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if app.account.storage_loading && app.account.storage.is_none() {
-                ui.label(RichText::new("Checking storage…").size(13.0).color(t::MUTED));
+                ui.label(RichText::new("Checking storage…").size(13.0).color(t::muted()));
             } else if let Some(st) = app.account.storage.clone() {
                 let used = st.get("used").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let unlimited = st.get("unlimited").and_then(|v| v.as_bool()).unwrap_or(false);
                 let limit = st.get("limit").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let exceeded = st.get("exceeded").and_then(|v| v.as_bool()).unwrap_or(false);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Storage").font(crate::theme::semibold(14.0)).color(t::TEXT));
+                    ui.label(RichText::new("Storage").font(crate::theme::semibold(14.0)).color(t::text()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let text = if unlimited {
                             format!("{} used · No limit", format_bytes(used))
                         } else {
                             format!("{} used of {}", format_bytes(used), format_bytes(limit))
                         };
-                        ui.label(RichText::new(text).size(13.0).color(t::MUTED));
+                        ui.label(RichText::new(text).size(13.0).color(t::muted()));
                     });
                 });
                 if !unlimited && limit > 0.0 {
                     let frac = (used / limit).clamp(0.0, 1.0) as f32;
                     let w = ui.available_width();
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 6.0), Sense::hover());
-                    ui.painter().rect_filled(rect, CornerRadius::same(3), t::RAISED);
+                    ui.painter().rect_filled(rect, CornerRadius::same(3), t::raised());
                     let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * frac, 6.0));
-                    ui.painter().rect_filled(fill, CornerRadius::same(3), if exceeded { t::DANGER } else { t::ACCENT });
+                    ui.painter().rect_filled(fill, CornerRadius::same(3), if exceeded { t::danger() } else { t::accent() });
                 }
                 if exceeded {
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Your storage quota is full. Downloads stop until space is free.").size(12.5).color(t::DANGER));
+                    ui.label(RichText::new("Your storage quota is full. Downloads stop until space is free.").size(12.5).color(t::danger()));
                 }
             }
         });
@@ -942,7 +942,7 @@ fn storage_row(app: &mut App, ui: &mut Ui) {
 // ---------- Desktop (client-only settings) ----------
 
 fn desktop(app: &mut App, ui: &mut Ui) {
-    ui.label(RichText::new("DESKTOP CLIENT").size(10.5).strong().color(t::FAINT));
+    ui.label(RichText::new("DESKTOP CLIENT").size(10.5).strong().color(t::faint()));
     ui.add_space(6.0);
 
     group(ui, "Appearance", "Only this computer. The shared file keeps the choice for the app.", |ui| {
@@ -969,7 +969,7 @@ fn desktop(app: &mut App, ui: &mut Ui) {
             app.applied_theme = None;
             app.save();
         }
-        stacked_row(ui, "Font", "The desktop build uses its bundled font; the choice is saved.", |ui| {
+        stacked_row(ui, "Font", "Choose the font for the whole app.", |ui| {
             if let Some(font) = chip_row(
                 ui,
                 app.store.settings.font,
@@ -980,6 +980,7 @@ fn desktop(app: &mut App, ui: &mut Ui) {
                 ],
             ) {
                 app.store.settings.font = font;
+                app.applied_theme = None;
                 app.save();
             }
         });
@@ -1020,18 +1021,32 @@ fn desktop(app: &mut App, ui: &mut Ui) {
         });
         let mobile = StreamQuality::decode(&app.store.settings.mobile_quality).unwrap_or(StreamQuality::MOBILE_DEFAULT);
         setting_row(ui, "Mobile-data quality", "Used by phones; kept in sync in the settings file.", |ui| {
-            ui.label(RichText::new(mobile.label()).size(13.0).color(t::MUTED));
+            ui.label(RichText::new(mobile.label()).size(13.0).color(t::muted()));
         });
         let mut volume = app.player.volume;
         let mut volume_changed = false;
+        let mut volume_committed = false;
         stacked_row(ui, "Volume", &format!("{:.0}%", volume * 100.0), |ui| {
-            if ui.add(egui_material3::MaterialSlider::new(&mut volume, 0.0..=1.0).width(260.0)).changed() {
+            let resp = ui.add(egui_material3::MaterialSlider::new(&mut volume, 0.0..=1.0).width(260.0));
+            if resp.changed() {
                 volume_changed = true;
+                if resp.drag_stopped() || !resp.dragged() {
+                    volume_committed = true;
+                }
+            } else if resp.drag_stopped() {
+                volume_committed = true;
             }
         });
-        if volume_changed {
+        if volume_changed || volume_committed {
             app.player.volume = volume;
             app.save();
+            if volume_committed {
+                // Apply the new level to the stream that is playing now.
+                app.audio.stop();
+                if app.player.playing {
+                    app.player.audio_token = app.player.audio_token.wrapping_add(1);
+                }
+            }
         }
         stacked_row(ui, "Songs to preload", "Upcoming songs are fetched in the background so they start quickly, including YouTube streams.", |ui| {
             if let Some(n) = chip_row(
@@ -1101,7 +1116,7 @@ fn desktop(app: &mut App, ui: &mut Ui) {
                 Some(tm) => format!("{} s ago", tm.elapsed().as_secs()),
                 None => "Not this session".to_string(),
             };
-            ui.label(RichText::new(text).size(12.5).color(t::MUTED));
+            ui.label(RichText::new(text).size(12.5).color(t::muted()));
         });
         let mut auto_sync = app.store.settings.auto_sync;
         setting_row(ui, "Auto sync", "Sync the library, playlists and likes every 5 minutes. When the server is offline, retry every 30 seconds until it answers again.", |ui| {
@@ -1171,7 +1186,7 @@ fn desktop(app: &mut App, ui: &mut Ui) {
             );
             setting_row(ui, "Local files", "Matched songs play from disk instead of streaming. Unmatched files show as Local only.", |ui| {
                 if app.local_scanning {
-                    ui.label(RichText::new("Scanning folder…").size(12.5).color(t::MUTED));
+                    ui.label(RichText::new("Scanning folder…").size(12.5).color(t::muted()));
                 } else {
                     ui.label(
                         RichText::new(format!(
@@ -1181,7 +1196,7 @@ fn desktop(app: &mut App, ui: &mut Ui) {
                             local_only
                         ))
                         .size(12.5)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                     );
                 }
                 if !current_folder.is_empty()
@@ -1196,7 +1211,7 @@ fn desktop(app: &mut App, ui: &mut Ui) {
                 "Read the song tags in the local music folder. Move every song into Artist/Album folders, update playlist files, and remove empty folders.",
                 |ui| {
                     if app.local_organizing {
-                        ui.label(RichText::new("Organizing…").size(12.5).color(t::MUTED));
+                        ui.label(RichText::new("Organizing…").size(12.5).color(t::muted()));
                     } else if !current_folder.is_empty()
                         && ui
                             .add_enabled(
@@ -1211,12 +1226,12 @@ fn desktop(app: &mut App, ui: &mut Ui) {
             );
             if let Some((msg, ok)) = app.local_organize_message.clone() {
                 egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                    ui.label(RichText::new(msg).size(12.5).color(if ok { t::MUTED } else { t::DANGER }));
+                    ui.label(RichText::new(msg).size(12.5).color(if ok { t::muted() } else { t::danger() }));
                 });
             }
             if let Some(err) = app.local_scan_error.clone() {
                 egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                    ui.label(RichText::new(err).size(12.5).color(t::DANGER));
+                    ui.label(RichText::new(err).size(12.5).color(t::danger()));
                 });
             }
         },
@@ -1250,17 +1265,17 @@ fn desktop(app: &mut App, ui: &mut Ui) {
                 if ui.add(egui::DragValue::new(&mut limit).range(64..=65536).speed(128)).changed() {
                     limit_changed = true;
                 }
-                ui.label(RichText::new("MB").size(12.0).color(t::MUTED));
+                ui.label(RichText::new("MB").size(12.0).color(t::muted()));
             });
             setting_row(ui, "Streamed songs in cache", "How many streamed YouTube songs and their details stay cached. The oldest songs are removed after this number.", |ui| {
                 if ui.add(egui::DragValue::new(&mut stream_songs).range(1..=2000).speed(1)).changed() {
                     stream_songs_changed = true;
                 }
-                ui.label(RichText::new("songs").size(12.0).color(t::MUTED));
+                ui.label(RichText::new("songs").size(12.0).color(t::muted()));
             });
             setting_row(ui, "Cache use", "Counts cover art and stream audio only.", |ui| {
                 if app.cache_busy {
-                    ui.label(RichText::new("Checking cache…").size(12.5).color(t::MUTED));
+                    ui.label(RichText::new("Checking cache…").size(12.5).color(t::muted()));
                 } else if let Some(st) = app.cache_stats.clone() {
                     ui.label(
                         RichText::new(format!(
@@ -1271,10 +1286,10 @@ fn desktop(app: &mut App, ui: &mut Ui) {
                             st.stream_files,
                         ))
                         .size(12.5)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                     );
                 } else {
-                    ui.label(RichText::new("Not checked yet.").size(12.5).color(t::MUTED));
+                    ui.label(RichText::new("Not checked yet.").size(12.5).color(t::muted()));
                 }
             });
             egui::Frame::new().inner_margin(Margin::symmetric(20, 12)).show(ui, |ui| {
@@ -1295,7 +1310,7 @@ fn desktop(app: &mut App, ui: &mut Ui) {
                 });
                 if let Some(msg) = app.cache_message.clone() {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(msg).size(12.5).color(t::MUTED));
+                    ui.label(RichText::new(msg).size(12.5).color(t::muted()));
                 }
             });
         },
@@ -1311,11 +1326,11 @@ fn desktop(app: &mut App, ui: &mut Ui) {
 // ---------- Developer (client test switches) ----------
 
 fn developer(app: &mut App, ui: &mut Ui) {
-    ui.label(RichText::new("Developer").font(crate::theme::display(20.0)).color(t::TEXT));
+    ui.label(RichText::new("Developer").font(crate::theme::display(20.0)).color(t::text()));
     ui.label(
         RichText::new("Test switches for the desktop client. These are saved on this computer.")
             .size(13.0)
-            .color(t::MUTED),
+            .color(t::muted()),
     );
     ui.add_space(10.0);
     let simulated = app.store.settings.simulate_server_down;
@@ -1379,8 +1394,8 @@ fn account(app: &mut App, ui: &mut Ui) {
                     avatar(ui, if username.is_empty() { "?" } else { &username }, 44.0);
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(if username.is_empty() { "Paired device" } else { &username }).font(crate::theme::semibold(14.0)).color(t::TEXT));
-                        ui.label(RichText::new(format!("{} · {}", role_label(&role), if server.is_empty() { "Server" } else { &server })).size(12.0).color(t::MUTED));
+                        ui.label(RichText::new(if username.is_empty() { "Paired device" } else { &username }).font(crate::theme::semibold(14.0)).color(t::text()));
+                        ui.label(RichText::new(format!("{} · {}", role_label(&role), if server.is_empty() { "Server" } else { &server })).size(12.0).color(t::muted()));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(MaterialButton::outlined("Sync now")).clicked() {
@@ -1393,17 +1408,17 @@ fn account(app: &mut App, ui: &mut Ui) {
                 });
             });
         setting_row(ui, "Server", "The paired Downtify server.", |ui| {
-            ui.label(RichText::new(if server.is_empty() { "-" } else { &server }).size(12.5).color(t::TEXT2));
+            ui.label(RichText::new(if server.is_empty() { "-" } else { &server }).size(12.5).color(t::text2()));
         });
         setting_row(ui, "Address", "Base URL of the server.", |ui| {
-            ui.label(RichText::new(address).size(12.0).color(t::MUTED));
+            ui.label(RichText::new(address).size(12.0).color(t::muted()));
         });
         setting_row(ui, "User", "Your account name.", |ui| {
-            ui.label(RichText::new(if username.is_empty() { "Paired device" } else { &username }).size(12.5).color(t::TEXT2));
+            ui.label(RichText::new(if username.is_empty() { "Paired device" } else { &username }).size(12.5).color(t::text2()));
         });
         if let Some(info) = app.server_info.clone() {
             setting_row(ui, "Server version", &info.product, |ui| {
-                ui.label(RichText::new(&info.version).size(12.5).color(t::TEXT2));
+                ui.label(RichText::new(&info.version).size(12.5).color(t::text2()));
             });
         }
         storage_row(app, ui);
@@ -1473,7 +1488,7 @@ fn account(app: &mut App, ui: &mut Ui) {
         if let Some(arr) = devices.as_array() {
             if arr.is_empty() {
                 egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                    ui.label(RichText::new("No paired apps.").size(13.0).color(t::MUTED));
+                    ui.label(RichText::new("No paired apps.").size(13.0).color(t::muted()));
                 });
             } else {
                 for d in arr {
@@ -1488,16 +1503,16 @@ fn account(app: &mut App, ui: &mut Ui) {
             }
         } else if let Some(err) = app.account.devices_error.clone() {
             egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                ui.label(RichText::new(err).size(13.0).color(t::DANGER));
-                ui.label(RichText::new("The server only lists paired apps for a signed-in web browser.").size(12.5).color(t::MUTED));
+                ui.label(RichText::new(err).size(13.0).color(t::danger()));
+                ui.label(RichText::new("The server only lists paired apps for a signed-in web browser.").size(12.5).color(t::muted()));
             });
         } else if app.account.busy && app.account.devices_requested {
             egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                ui.label(RichText::new("Loading paired apps…").size(13.0).color(t::MUTED));
+                ui.label(RichText::new("Loading paired apps…").size(13.0).color(t::muted()));
             });
         } else {
             egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                ui.label(RichText::new("Select Reload to ask the server for paired apps.").size(13.0).color(t::MUTED));
+                ui.label(RichText::new("Select Reload to ask the server for paired apps.").size(13.0).color(t::muted()));
             });
         }
         egui::Frame::new().inner_margin(Margin::symmetric(20, 12)).show(ui, |ui| {
@@ -1510,7 +1525,7 @@ fn account(app: &mut App, ui: &mut Ui) {
     group(ui, "Sign out everywhere", "Unpair every app and end every browser session of your account, including this computer.", |ui| {
         egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("This asks the server to revoke all sessions.").size(13.0).color(t::MUTED));
+                ui.label(RichText::new("This asks the server to revoke all sessions.").size(13.0).color(t::muted()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.add_enabled(!app.account.busy, MaterialButton::outlined("Sign out everywhere")).clicked() {
                         app.account_sign_out_everywhere(ui.ctx());
@@ -1821,7 +1836,7 @@ fn web_login_box(app: &mut App, ui: &mut Ui) {
         |ui| {
             if let Some(err) = app.server_settings.login_error.clone() {
                 egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                    ui.label(RichText::new(err).size(13.0).color(t::DANGER));
+                    ui.label(RichText::new(err).size(13.0).color(t::danger()));
                 });
             }
             stacked_row(ui, "Server account", "", |ui| {
@@ -1893,7 +1908,7 @@ fn server(app: &mut App, ui: &mut Ui) {
     if !app.server_settings.loaded && app.server_settings.loading {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Loading server settings…").size(13.0).color(t::MUTED));
+            ui.label(RichText::new("Loading server settings…").size(13.0).color(t::muted()));
         });
         return;
     }
@@ -1905,7 +1920,7 @@ fn server(app: &mut App, ui: &mut Ui) {
                 "The server refused this request. Sign in with your server account above, or use the web page as an admin.",
             )
             .size(13.0)
-            .color(t::MUTED),
+            .color(t::muted()),
         );
         ui.add_space(10.0);
         if ui.add(MaterialButton::outlined("Try again")).clicked() {
@@ -1921,7 +1936,7 @@ fn server(app: &mut App, ui: &mut Ui) {
             ui.label(
                 RichText::new(if dirty { "You have unsaved server changes." } else { "Server settings match the saved file." })
                     .size(13.0)
-                    .color(if dirty { t::ACCENT } else { t::MUTED }),
+                    .color(if dirty { t::accent() } else { t::muted() }),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add_enabled(!app.server_settings.save_busy && dirty, MaterialButton::filled("Save changes")).clicked() {
@@ -2098,13 +2113,13 @@ fn server(app: &mut App, ui: &mut Ui) {
                 egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(RichText::new("Loading users…").size(13.0).color(t::MUTED));
+                        ui.label(RichText::new("Loading users…").size(13.0).color(t::muted()));
                     });
                 });
             } else if let Some(err) = app.server_settings.users_error.clone() {
                 egui::Frame::new().inner_margin(Margin::symmetric(20, 13)).show(ui, |ui| {
-                    ui.label(RichText::new(err).size(13.0).color(t::DANGER));
-                    ui.label(RichText::new("The server only lists users for a signed-in web browser.").size(12.5).color(t::MUTED));
+                    ui.label(RichText::new(err).size(13.0).color(t::danger()));
+                    ui.label(RichText::new("The server only lists users for a signed-in web browser.").size(12.5).color(t::muted()));
                 });
             } else if let Some(arr) = users.as_array() {
                 for u in arr {
@@ -2128,7 +2143,7 @@ fn server(app: &mut App, ui: &mut Ui) {
             ui.label(
                 RichText::new(if dirty { "You have unsaved server changes." } else { "All changes saved." })
                     .size(13.0)
-                    .color(if dirty { t::ACCENT } else { t::MUTED }),
+                    .color(if dirty { t::accent() } else { t::muted() }),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add_enabled(!app.server_settings.save_busy && dirty, MaterialButton::filled("Save changes")).clicked() {
@@ -2159,19 +2174,19 @@ pub fn about(app: &mut App, ui: &mut Ui) {
 }
 
 fn about_content(app: &mut App, ui: &mut Ui) {
-    ui.label(RichText::new("About Downtify").font(crate::theme::display(28.0)).color(t::TEXT));
-    ui.label(RichText::new(format!("Desktop edition · version {}", crate::update::CURRENT_VERSION)).size(13.0).color(t::MUTED));
+    ui.label(RichText::new("About Downtify").font(crate::theme::display(28.0)).color(t::text()));
+    ui.label(RichText::new(format!("Desktop edition · version {}", crate::update::CURRENT_VERSION)).size(13.0).color(t::muted()));
     ui.add_space(10.0);
 
     group(ui, "This app", "A Rust desktop port of Downtify for your self-hosted Downtify music server.", |ui| {
         egui::Frame::new().inner_margin(Margin::symmetric(20, 14)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("It uses the egui-material3 crate for the Material Design 3 theme and components, with Downtify's brand colours.").size(13.0).color(t::TEXT2));
-            ui.label(RichText::new("Streams play through ffplay (FFmpeg). The server sends original files or transcodes on request.").size(13.0).color(t::TEXT2));
+            ui.label(RichText::new("It uses the egui-material3 crate for the Material Design 3 theme and components, with Downtify's brand colours.").size(13.0).color(t::text2()));
+            ui.label(RichText::new("Streams play through ffplay (FFmpeg). The server sends original files or transcodes on request.").size(13.0).color(t::text2()));
             ui.add_space(6.0);
-            ui.label(RichText::new("License: GPL-3.0").size(13.0).strong().color(t::TEXT));
-            ui.label(RichText::new("Original app: Kory111111111111111111/downtify-android-ackvyn and henriquesebastiao/downtify-android.").size(13.0).color(t::MUTED));
-            ui.label(RichText::new("Design inspiration: PixelPlayer by theovilardo and contributors.").size(13.0).color(t::MUTED));
+            ui.label(RichText::new("License: GPL-3.0").size(13.0).strong().color(t::text()));
+            ui.label(RichText::new("Original app: Kory111111111111111111/downtify-android-ackvyn and henriquesebastiao/downtify-android.").size(13.0).color(t::muted()));
+            ui.label(RichText::new("Design inspiration: PixelPlayer by theovilardo and contributors.").size(13.0).color(t::muted()));
             ui.add_space(8.0);
             ui.hyperlink_to("Source on GitHub", format!("https://github.com/{}", crate::update::REPO));
             ui.hyperlink_to("Documentation", "https://downtify.henriquesebastiao.com/");
@@ -2185,16 +2200,16 @@ fn about_content(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new(if info.name.is_empty() { "Downtify" } else { &info.name }).strong());
             });
             setting_row(ui, "Product", "", |ui| {
-                ui.label(RichText::new(&info.product).size(13.0).color(t::TEXT2));
+                ui.label(RichText::new(&info.product).size(13.0).color(t::text2()));
             });
             setting_row(ui, "Version", "", |ui| {
-                ui.label(RichText::new(&info.version).size(13.0).color(t::TEXT2));
+                ui.label(RichText::new(&info.version).size(13.0).color(t::text2()));
             });
             setting_row(ui, "API version", "", |ui| {
-                ui.label(RichText::new(format!("{}", info.api_version)).size(13.0).color(t::TEXT2));
+                ui.label(RichText::new(format!("{}", info.api_version)).size(13.0).color(t::text2()));
             });
             setting_row(ui, "Server ID", "", |ui| {
-                ui.label(RichText::new(&info.server_id).size(13.0).color(t::TEXT2));
+                ui.label(RichText::new(&info.server_id).size(13.0).color(t::text2()));
             });
         });
     }
@@ -2210,7 +2225,7 @@ fn about_content(app: &mut App, ui: &mut Ui) {
                     level.offset_db()
                 ))
                 .size(13.0)
-                .color(t::TEXT2),
+                .color(t::text2()),
             );
         });
     });

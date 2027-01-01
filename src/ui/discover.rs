@@ -41,14 +41,14 @@ pub fn open_album(app: &mut App, ctx: &egui::Context, album: &RemoteAlbum) {
 /// Small green check badge drawn on a cover corner.
 fn draw_check_badge(ui: &mut Ui, cover: egui::Rect) {
     let center = egui::pos2(cover.max.x - 14.0, cover.min.y + 14.0);
-    ui.painter().circle_filled(center, 10.0, theme::ACCENT);
+    ui.painter().circle_filled(center, 10.0, theme::accent());
     let badge = egui::Rect::from_center_size(center, egui::vec2(13.0, 13.0));
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(badge)
             .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
     );
-    child.add(crate::ui::icon("check").size(13.0).color(theme::ON_ACCENT));
+    child.add(crate::ui::icon("check").size(13.0).color(theme::on_accent()));
 }
 
 /// Album card in the web grid style. A click on the cover opens the album.
@@ -78,22 +78,22 @@ pub fn album_card(app: &mut App, ui: &mut Ui, album: &RemoteAlbum, width: f32) {
             let badge_resp = ui.interact(badge_rect, ui.id().with(("album-badge", album.page_key())), Sense::click());
             let badge_hover = badge_resp.hovered();
             if complete {
-                ui.painter().circle_filled(badge_center, 14.0, theme::ACCENT);
+                ui.painter().circle_filled(badge_center, 14.0, theme::accent());
                 let mut badge_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(egui::Rect::from_center_size(badge_center, egui::vec2(16.0, 16.0)))
                         .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
                 );
-                badge_ui.add(crate::ui::icon("check").size(15.0).color(theme::ON_ACCENT));
+                badge_ui.add(crate::ui::icon("check").size(15.0).color(theme::on_accent()));
             } else {
                 ui.painter().circle_filled(badge_center, 14.0, egui::Color32::from_black_alpha(190));
-                ui.painter().circle_stroke(badge_center, 14.0, egui::Stroke::new(1.0, theme::LINE3));
+                ui.painter().circle_stroke(badge_center, 14.0, egui::Stroke::new(1.0, theme::line3()));
                 let mut badge_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(egui::Rect::from_center_size(badge_center, egui::vec2(16.0, 16.0)))
                         .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
                 );
-                let color = if badge_hover { theme::ACCENT } else { theme::TEXT };
+                let color = if badge_hover { theme::accent() } else { theme::text() };
                 badge_ui.add(crate::ui::icon("download").size(15.0).color(color));
             }
             if badge_hover {
@@ -124,7 +124,7 @@ pub fn album_card(app: &mut App, ui: &mut Ui, album: &RemoteAlbum, width: f32) {
             );
             let title = title_ui.add_sized(
                 [width, 20.0],
-                egui::Label::new(RichText::new(&album.title).size(14.0).strong().color(theme::TEXT))
+                egui::Label::new(RichText::new(&album.title).size(14.0).strong().color(theme::text()))
                     .truncate()
                     .selectable(false)
                     .sense(Sense::click()),
@@ -148,7 +148,7 @@ pub fn album_card(app: &mut App, ui: &mut Ui, album: &RemoteAlbum, width: f32) {
             );
             sub_ui.add_sized(
                 [width, 18.0],
-                egui::Label::new(RichText::new(sub).size(12.0).color(theme::MUTED))
+                egui::Label::new(RichText::new(sub).size(12.0).color(theme::muted()))
                     .truncate()
                     .selectable(false),
             );
@@ -199,7 +199,7 @@ pub fn artist_card(app: &mut App, ui: &mut Ui, artist: &ChartArtist, width: f32)
             let name_w = if in_library { (width - 22.0).max(40.0) } else { width };
             let name = name_ui.add_sized(
                 [name_w, 20.0],
-                egui::Label::new(RichText::new(&artist.name).size(13.5).strong().color(theme::TEXT))
+                egui::Label::new(RichText::new(&artist.name).size(13.5).strong().color(theme::text()))
                     .truncate()
                     .selectable(false)
                     .sense(Sense::click()),
@@ -213,7 +213,7 @@ pub fn artist_card(app: &mut App, ui: &mut Ui, artist: &ChartArtist, width: f32)
             if in_library {
                 name_ui.add_space(4.0);
                 name_ui
-                    .add(crate::ui::icon("check").size(14.0).color(theme::ACCENT))
+                    .add(crate::ui::icon("check").size(14.0).color(theme::accent()))
                     .on_hover_text("Already in your library");
             }
         },
@@ -225,20 +225,20 @@ pub fn artist_card(app: &mut App, ui: &mut Ui, artist: &ChartArtist, width: f32)
 
 fn hub_chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let font = if selected { crate::theme::semibold(13.0) } else { crate::theme::medium(13.0) };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), theme::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), theme::text());
     let w = galley.size().x + 24.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w.ceil(), 34.0), Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let bg = if selected { theme::RAISED } else if hovered { theme::SURFACE } else { theme::SURFACE2 };
+    let bg = if selected { theme::raised() } else if hovered { theme::surface() } else { theme::surface2() };
     ui.painter().rect_filled(rect, egui::CornerRadius::same(9), bg);
     if selected {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(9),
-            egui::Stroke::new(1.0, theme::LINE3),
+            egui::Stroke::new(1.0, theme::line3()),
             egui::StrokeKind::Inside,
         );
     }
@@ -247,15 +247,15 @@ fn hub_chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
         egui::Align2::CENTER_CENTER,
         label,
         font,
-        if selected { theme::TEXT } else { theme::TEXT2 },
+        if selected { theme::text() } else { theme::text2() },
     );
     resp.clicked()
 }
 
 fn hub_panel(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
-        .fill(theme::SURFACE)
-        .stroke(egui::Stroke::new(1.0, theme::LINE2))
+        .fill(theme::surface())
+        .stroke(egui::Stroke::new(1.0, theme::line2()))
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::same(24))
         .show(ui, |ui| {
@@ -268,14 +268,14 @@ fn hub_empty(ui: &mut Ui, icon_name: &str, title: &str, body: &str) {
     hub_panel(ui, |ui| {
         ui.vertical_centered(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), Sense::hover());
-            ui.painter().circle_filled(rect.center(), 22.0, theme::SURFACE2);
+            ui.painter().circle_filled(rect.center(), 22.0, theme::surface2());
             let ir = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0));
-            crate::ui::icons::paint_icon(ui, ir, icon_name, theme::MUTED);
+            crate::ui::icons::paint_icon(ui, ir, icon_name, theme::muted());
             ui.add_space(10.0);
-            ui.label(RichText::new(title).font(crate::theme::semibold(16.0)).color(theme::TEXT));
+            ui.label(RichText::new(title).font(crate::theme::semibold(16.0)).color(theme::text()));
             ui.add_space(4.0);
             ui.add(
-                egui::Label::new(RichText::new(body).size(13.0).color(theme::MUTED))
+                egui::Label::new(RichText::new(body).size(13.0).color(theme::muted()))
                     .wrap()
                     .selectable(false),
             );
@@ -297,12 +297,12 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Discover").font(crate::theme::display(32.0)).color(theme::TEXT));
+                    ui.label(RichText::new("Discover").font(crate::theme::display(32.0)).color(theme::text()));
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new("Artists you don’t have yet, picked from your library and what you play.")
                             .size(13.5)
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                 });
                 if app.discover.active.is_empty() {
@@ -316,7 +316,7 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                             app.load_discover_suggestions(&ctx);
                         }
                         if app.discover.suggestions_loading {
-                            ui.label(RichText::new("Finding music…").size(12.5).color(theme::MUTED));
+                            ui.label(RichText::new("Finding music…").size(12.5).color(theme::muted()));
                         }
                     });
                 }
@@ -330,8 +330,8 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let field_w = (ui.available_width() - 112.0).max(180.0);
                 egui::Frame::new()
-                    .fill(theme::SURFACE)
-                    .stroke(egui::Stroke::new(1.0, theme::LINE2))
+                    .fill(theme::surface())
+                    .stroke(egui::Stroke::new(1.0, theme::line2()))
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(12, 0))
                     .show(ui, |ui| {
@@ -339,7 +339,7 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                         ui.set_height(42.0);
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 9.0;
-                            ui.add(crate::ui::icon("search").size(18.0).color(theme::FAINT));
+                            ui.add(crate::ui::icon("search").size(18.0).color(theme::faint()));
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut app.discover.input)
                                     .frame(egui::Frame::NONE)
@@ -348,9 +348,9 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                                     .hint_text(
                                         RichText::new("Search for an artist, album or song")
                                             .size(14.0)
-                                            .color(theme::FAINT),
+                                            .color(theme::faint()),
                                     )
-                                    .text_color(theme::TEXT)
+                                    .text_color(theme::text())
                                     .font(egui::FontId::proportional(14.0))
                                     .desired_width(field_w - 78.0),
                             );
@@ -366,7 +366,7 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                                     ui,
                                     egui::Rect::from_center_size(r.center(), egui::vec2(15.0, 15.0)),
                                     "x",
-                                    if cr.hovered() { theme::TEXT } else { theme::FAINT },
+                                    if cr.hovered() { theme::text() } else { theme::faint() },
                                 );
                                 if cr.clicked() {
                                     clear = true;
@@ -399,7 +399,7 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                     ui.label(
                         RichText::new("RECENT")
                             .font(crate::theme::semibold(10.5))
-                            .color(theme::FAINT),
+                            .color(theme::faint()),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(MaterialButton::text("Clear")).clicked() {
@@ -414,7 +414,7 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                     for term in terms {
                         let active = term == app.discover.active;
                         let font = crate::theme::medium(13.0);
-                        let galley = ui.painter().layout_no_wrap(term.clone(), font.clone(), theme::TEXT2);
+                        let galley = ui.painter().layout_no_wrap(term.clone(), font.clone(), theme::text2());
                         let w = galley.size().x + 40.0;
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w.ceil(), 32.0), Sense::click());
                         let hovered = resp.hovered();
@@ -424,13 +424,13 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                         ui.painter().rect_filled(
                             rect,
                             egui::CornerRadius::same(255),
-                            if hovered { theme::RAISED } else { theme::SURFACE2 },
+                            if hovered { theme::raised() } else { theme::surface2() },
                         );
                         if active {
                             ui.painter().rect_stroke(
                                 rect,
                                 egui::CornerRadius::same(255),
-                                egui::Stroke::new(1.0, theme::ACCENT),
+                                egui::Stroke::new(1.0, theme::accent()),
                                 egui::StrokeKind::Inside,
                             );
                         }
@@ -438,14 +438,14 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                             ui,
                             egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), egui::vec2(13.0, 13.0)),
                             "clock",
-                            theme::FAINT,
+                            theme::faint(),
                         );
                         ui.painter().text(
                             egui::pos2(rect.left() + 31.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             term.clone(),
                             font,
-                            if active { theme::TEXT } else { theme::TEXT2 },
+                            if active { theme::text() } else { theme::text2() },
                         );
                         if resp.clicked() {
                             app.discover_search(&ctx, term.clone());
@@ -481,13 +481,13 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
             let albums = app.discover.suggested_albums.clone();
             let partial = app.discover.suggestions_partial;
             if loading && artists.is_empty() && albums.is_empty() {
-                ui.label(RichText::new("Finding new music…").size(14.0).color(theme::MUTED));
+                ui.label(RichText::new("Finding new music…").size(14.0).color(theme::muted()));
                 ui.add_space(10.0);
                 for _ in 0..2 {
                     ui.horizontal(|ui| {
                         for _ in 0..5 {
                             let (r, _) = ui.allocate_exact_size(egui::vec2(132.0, 132.0), Sense::hover());
-                            ui.painter().rect_filled(r, egui::CornerRadius::same(14), theme::SURFACE);
+                            ui.painter().rect_filled(r, egui::CornerRadius::same(14), theme::surface());
                             ui.add_space(8.0);
                         }
                     });
@@ -519,7 +519,7 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("Artists for you")
                         .font(crate::theme::display_semibold(20.0))
-                        .color(theme::TEXT),
+                        .color(theme::text()),
                 );
                 ui.add_space(8.0);
                 crate::ui::media_grid(ui, artists.len(), 20.0, 28.0, 132.0, 46.0, |ui, i, w| {
@@ -531,7 +531,7 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("Albums for you")
                         .font(crate::theme::display_semibold(20.0))
-                        .color(theme::TEXT),
+                        .color(theme::text()),
                 );
                 ui.add_space(8.0);
                 crate::ui::media_grid(ui, albums.len(), 20.0, 28.0, 150.0, 50.0, |ui, i, w| {
@@ -543,14 +543,14 @@ pub fn hub(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("Some library artists could not be checked. Refresh to try again.")
                         .size(12.5)
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 ui.add_space(6.0);
             }
             ui.label(
                 RichText::new("Suggestions use Deezer's public API on this computer.")
                     .size(12.0)
-                    .color(theme::FAINT),
+                    .color(theme::faint()),
             );
         });
 }
@@ -562,7 +562,7 @@ fn finder_results(app: &mut App, ui: &mut Ui) {
     ui.label(
         RichText::new(format!("Results for “{query}”"))
             .font(crate::theme::display_semibold(22.0))
-            .color(theme::TEXT),
+            .color(theme::text()),
     );
     ui.add_space(6.0);
     let tabs = [
@@ -587,7 +587,7 @@ fn finder_results(app: &mut App, ui: &mut Ui) {
     ui.add_space(12.0);
 
     if app.discover.loading {
-        ui.label(RichText::new("Searching…").size(14.0).color(theme::MUTED));
+        ui.label(RichText::new("Searching…").size(14.0).color(theme::muted()));
         return;
     }
     if let Some(err) = app.discover.error.clone() {
@@ -617,7 +617,7 @@ fn finder_results(app: &mut App, ui: &mut Ui) {
             ui.label(
                 RichText::new("Songs")
                     .font(crate::theme::display_semibold(20.0))
-                    .color(theme::TEXT),
+                    .color(theme::text()),
             );
             ui.add_space(4.0);
         }
@@ -635,7 +635,7 @@ fn finder_results(app: &mut App, ui: &mut Ui) {
             ui.label(
                 RichText::new("Albums")
                     .font(crate::theme::display_semibold(20.0))
-                    .color(theme::TEXT),
+                    .color(theme::text()),
             );
             ui.add_space(6.0);
         }
@@ -650,7 +650,7 @@ fn finder_results(app: &mut App, ui: &mut Ui) {
             ui.label(
                 RichText::new("Artists")
                     .font(crate::theme::display_semibold(20.0))
-                    .color(theme::TEXT),
+                    .color(theme::text()),
             );
             ui.add_space(6.0);
         }
@@ -662,7 +662,7 @@ fn finder_results(app: &mut App, ui: &mut Ui) {
 }
 
 fn loading_or_error(ui: &mut Ui, title: &str, error: &Option<String>) -> bool {
-    ui.label(RichText::new(title).font(crate::theme::display(30.0)).color(theme::TEXT));
+    ui.label(RichText::new(title).font(crate::theme::display(30.0)).color(theme::text()));
     ui.add_space(6.0);
     if let Some(err) = error {
         ui.label(RichText::new(format!("Could not load this page: {err}")).color(m3(ui.ctx(), ColorRole::Error)));
@@ -699,17 +699,17 @@ pub fn artist_page(app: &mut App, ui: &mut Ui, key: &str) {
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
                     ui.set_max_width((ui.available_width() - 8.0).max(260.0));
-                    ui.label(RichText::new("ARTIST").size(11.0).strong().color(theme::MUTED));
+                    ui.label(RichText::new("ARTIST").size(11.0).strong().color(theme::muted()));
                     let artist_in_library = app.in_library_artist(&page.info.name);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         ui.label(
                             RichText::new(&page.info.name)
                                 .font(crate::theme::display(32.0))
-                                .color(theme::TEXT),
+                                .color(theme::text()),
                         );
                         if artist_in_library {
-                            ui.add(crate::ui::icon("check").size(18.0).color(theme::ACCENT))
+                            ui.add(crate::ui::icon("check").size(18.0).color(theme::accent()))
                                 .on_hover_text("Already in your library");
                         }
                     });
@@ -797,7 +797,7 @@ pub fn artist_page(app: &mut App, ui: &mut Ui, key: &str) {
                     }
                 }
                 _ => {
-                    ui.label(RichText::new(&page.info.name).size(18.0).strong().color(theme::TEXT));
+                    ui.label(RichText::new(&page.info.name).size(18.0).strong().color(theme::text()));
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(format!(
@@ -855,20 +855,20 @@ pub fn album_page(app: &mut App, ui: &mut Ui, key: &str) {
                         RichText::new(if kicker.is_empty() { "ALBUM".to_string() } else { kicker.to_uppercase() })
                             .size(11.0)
                             .strong()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                     let album_complete = app.album_tracks_complete(&page.tracks);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(RichText::new(&album.title).font(crate::theme::display(32.0)).color(theme::TEXT));
+                        ui.label(RichText::new(&album.title).font(crate::theme::display(32.0)).color(theme::text()));
                         if album_complete {
-                            ui.add(crate::ui::icon("check").size(18.0).color(theme::ACCENT))
+                            ui.add(crate::ui::icon("check").size(18.0).color(theme::accent()))
                                 .on_hover_text("All songs are in your library");
                         }
                     });
                     if !album.artist.is_empty() {
                         let artist_click = ui.add(
-                            egui::Label::new(RichText::new(&album.artist).size(14.0).strong().color(theme::TEXT).underline())
+                            egui::Label::new(RichText::new(&album.artist).size(14.0).strong().color(theme::text()).underline())
                                 .sense(Sense::click()),
                         );
                         if artist_click.hovered() {
@@ -920,7 +920,7 @@ pub fn album_page(app: &mut App, ui: &mut Ui, key: &str) {
                             app.enqueue_remote(&page.tracks);
                         }
                         if album_complete {
-                            ui.add(crate::ui::icon("check").size(18.0).color(theme::ACCENT))
+                            ui.add(crate::ui::icon("check").size(18.0).color(theme::accent()))
                                 .on_hover_text("All songs are in your library");
                         } else if ui.add_enabled(has_tracks, MaterialButton::text("Download").leading_icon("download")).clicked() {
                             let title = album.title.clone();
@@ -941,7 +941,7 @@ pub fn album_page(app: &mut App, ui: &mut Ui, key: &str) {
                     ui.label(
                         RichText::new(format!("More by {}", album.artist))
                             .font(crate::theme::display_semibold(18.0))
-                            .color(theme::TEXT),
+                            .color(theme::text()),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(MaterialButton::text("See all")).clicked() {

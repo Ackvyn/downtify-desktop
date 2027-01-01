@@ -78,24 +78,24 @@ impl egui::Widget for WebButton {
         }
         let (bg, border, mut fg) = match self.kind {
             Kind::Primary => (
-                if hovered { web::ACCENT_HI } else { web::ACCENT },
-                web::ACCENT,
-                web::ON_ACCENT,
+                if hovered { web::accent_hi() } else { web::accent() },
+                web::accent(),
+                web::on_accent(),
             ),
             Kind::Secondary => (
-                if hovered { web::RAISED } else { web::SURFACE2 },
-                web::LINE3,
-                web::TEXT,
+                if hovered { web::raised() } else { web::surface2() },
+                web::line3(),
+                web::text(),
             ),
             Kind::Outlined => (
-                if hovered { web::SURFACE2 } else { Color32::TRANSPARENT },
-                if hovered { web::LINE3 } else { web::LINE2 },
-                if hovered { web::TEXT } else { web::TEXT2 },
+                if hovered { web::surface2() } else { Color32::TRANSPARENT },
+                if hovered { web::line3() } else { web::line2() },
+                if hovered { web::text() } else { web::text2() },
             ),
             Kind::Text => (
-                if hovered { web::SURFACE2 } else { Color32::TRANSPARENT },
+                if hovered { web::surface2() } else { Color32::TRANSPARENT },
                 Color32::TRANSPARENT,
-                if hovered { web::TEXT } else { web::TEXT2 },
+                if hovered { web::text() } else { web::text2() },
             ),
         };
         if let Some(c) = self.color {
@@ -176,17 +176,17 @@ impl egui::Widget for WebIconButton {
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(self.size), if enabled { Sense::click() } else { Sense::hover() });
         let hovered = enabled && resp.hovered();
         if hovered {
-            ui.painter().rect_filled(rect, CornerRadius::same(10), web::SURFACE2);
+            ui.painter().rect_filled(rect, CornerRadius::same(10), web::surface2());
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let color = if !enabled {
-            web::FAINT
+            web::faint()
         } else if let Some(c) = self.color {
             c
         } else if hovered {
-            web::TEXT
+            web::text()
         } else {
-            web::TEXT2
+            web::text2()
         };
         let ir = Rect::from_center_size(rect.center(), Vec2::splat(self.icon_size));
         paint_icon(ui, ir, &self.icon_name, color);
@@ -225,11 +225,11 @@ impl WebChip {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let (bg, fg) = if self.selected {
-            (web::TEXT, web::BG)
+            (web::text(), web::bg())
         } else if hovered {
-            (web::RAISED, web::TEXT)
+            (web::raised(), web::text())
         } else {
-            (web::SURFACE2, web::TEXT2)
+            (web::surface2(), web::text2())
         };
         ui.painter().rect_filled(rect, CornerRadius::same(255), bg);
         ui.painter().text(

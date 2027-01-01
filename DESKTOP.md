@@ -25,8 +25,8 @@ checksum and replace itself. Restart the app to use it. Other builds open
 the release page.
 
 Publish a release tag `v<version>` that matches `Cargo.toml`. The
-`desktop-release.yml` workflow builds and attaches the AppImage, a Windows
-zip and a source zip. To build the AppImage locally:
+release workflow builds and attaches the AppImage, a Windows zip and a
+source zip. To build the AppImage locally:
 
 ```bash
 cargo build --release
@@ -36,6 +36,22 @@ TAG=v0.5.1-dev.1 bash scripts/package-appimage.sh
 Needs a desktop session (X11 or Wayland). Audio plays through `ffplay`
 (FFmpeg); without FFmpeg installed the app still runs and shows a notice in
 the navigation rail.
+
+### Windows build
+
+The Windows zip is portable. Unzip it and run `downtify-desktop.exe`. It has
+no installer. The app keeps your settings and session in
+`%APPDATA%\Downtify\downtify-desktop.json`, and cover art and stream audio in
+`%LOCALAPPDATA%\Downtify\cache`. The zip includes `bin\ffmpeg.exe`,
+`bin\ffplay.exe`, `bin\ffprobe.exe` and `bin\yt-dlp.exe`, so audio, YouTube
+preload and the stream cache work without extra installs. Keep the `bin`
+folder next to the exe.
+
+### Appearance and fonts
+
+The Desktop settings page changes the theme, Pure black (OLED), the app font
+(Google Sans Flex, Downtify classic, or the system font) and the volume of the
+playing stream.
 
 ## What is ported
 

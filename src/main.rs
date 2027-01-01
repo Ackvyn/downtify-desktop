@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod cache;
 mod local;
@@ -83,17 +85,35 @@ impl eframe::App for DowntifyApp {
     }
 }
 
+/// Window and taskbar icon, decoded from the packaged 512 px app icon.
+fn app_icon() -> Option<std::sync::Arc<egui::IconData>> {
+    let img = image::load_from_memory(include_bytes!("../packaging/linux/downtify-desktop.png"))
+        .ok()?
+        .to_rgba8();
+    let (width, height) = img.dimensions();
+    Some(std::sync::Arc::new(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    }))
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(|s| s.as_str()) == Some("--oidc-browser") {
         let base_url = args.get(2).map(|s| s.as_str()).unwrap_or("");
         oidc::run_browser(base_url);
     }
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1180.0, 780.0])
+        .with_min_inner_size([860.0, 600.0])
+        .with_title("Downtify")
+        .with_app_id("downtify-desktop");
+    if let Some(icon) = app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 780.0])
-            .with_min_inner_size([860.0, 600.0])
-            .with_title("Downtify"),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

@@ -9,17 +9,17 @@ use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, Ui};
 use serde_json::Value;
 
 fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).font(crate::theme::display(32.0)).color(t::TEXT));
+    ui.label(RichText::new(title).font(crate::theme::display(32.0)).color(t::text()));
     ui.add_space(2.0);
     if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).size(13.5).color(t::MUTED));
+        ui.label(RichText::new(subtitle).size(13.5).color(t::muted()));
     }
 }
 
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
-        .fill(t::SURFACE)
-        .stroke(Stroke::new(1.0, t::LINE2))
+        .fill(t::surface())
+        .stroke(Stroke::new(1.0, t::line2()))
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::same(18))
         .show(ui, |ui| {
@@ -34,20 +34,20 @@ fn cover_key(url: &str) -> Option<String> {
 
 fn chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let font = if selected { crate::theme::semibold(13.0) } else { crate::theme::medium(13.0) };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t::text());
     let w = galley.size().x + 24.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w.ceil(), 34.0), Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let bg = if selected { t::RAISED } else if hovered { t::SURFACE } else { t::SURFACE2 };
+    let bg = if selected { t::raised() } else if hovered { t::surface() } else { t::surface2() };
     ui.painter().rect_filled(rect, egui::CornerRadius::same(9), bg);
     if selected {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(9),
-            Stroke::new(1.0, t::LINE3),
+            Stroke::new(1.0, t::line3()),
             egui::StrokeKind::Inside,
         );
     }
@@ -56,7 +56,7 @@ fn chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
         egui::Align2::CENTER_CENTER,
         label,
         font,
-        if selected { t::TEXT } else { t::TEXT2 },
+        if selected { t::text() } else { t::text2() },
     );
     resp.clicked()
 }
@@ -65,14 +65,14 @@ fn empty_state(ui: &mut Ui, icon_name: &str, title: &str, body: &str) {
     card(ui, |ui| {
         ui.vertical_centered(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), Sense::hover());
-            ui.painter().circle_filled(rect.center(), 22.0, t::SURFACE2);
+            ui.painter().circle_filled(rect.center(), 22.0, t::surface2());
             let ir = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0));
-            crate::ui::icons::paint_icon(ui, ir, icon_name, t::MUTED);
+            crate::ui::icons::paint_icon(ui, ir, icon_name, t::muted());
             ui.add_space(10.0);
-            ui.label(RichText::new(title).font(crate::theme::semibold(16.0)).color(t::TEXT));
+            ui.label(RichText::new(title).font(crate::theme::semibold(16.0)).color(t::text()));
             ui.add_space(4.0);
             ui.add(
-                egui::Label::new(RichText::new(body).size(13.0).color(t::MUTED))
+                egui::Label::new(RichText::new(body).size(13.0).color(t::muted()))
                     .wrap()
                     .selectable(false),
             );
@@ -110,7 +110,7 @@ fn selector_row(ui: &mut Ui, label: &str, options: &[i64], value: i64, text_of: 
     let mut picked = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label(RichText::new(label).size(12.5).color(t::MUTED));
+        ui.label(RichText::new(label).size(12.5).color(t::muted()));
         for opt in options {
             if chip(ui, &text_of(*opt), *opt == value) && *opt != value {
                 picked = Some(*opt);
@@ -167,13 +167,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("Add a podcast")
                         .font(crate::theme::semibold(15.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new("Paste an RSS feed URL, a Spotify show or episode link, or type a name to search.")
                         .size(13.0)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                 );
                 ui.add_space(12.0);
                 let mut submit = false;
@@ -183,8 +183,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     let field_w = (ui.available_width() - 110.0).max(160.0);
                     egui::Frame::new()
-                        .fill(t::BG)
-                        .stroke(Stroke::new(1.0, t::LINE2))
+                        .fill(t::bg())
+                        .stroke(Stroke::new(1.0, t::line2()))
                         .corner_radius(egui::CornerRadius::same(10))
                         .inner_margin(egui::Margin::symmetric(12, 0))
                         .show(ui, |ui| {
@@ -192,7 +192,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             ui.set_height(40.0);
                             ui.horizontal_centered(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
-                                ui.add(crate::ui::icon("search").size(17.0).color(t::FAINT));
+                                ui.add(crate::ui::icon("search").size(17.0).color(t::faint()));
                                 let resp = ui.add(
                                     egui::TextEdit::singleline(&mut app.podcasts.query)
                                         .frame(egui::Frame::NONE)
@@ -201,9 +201,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                         .hint_text(
                                             RichText::new("RSS feed, Spotify link, or a show name")
                                                 .size(13.5)
-                                                .color(t::FAINT),
+                                                .color(t::faint()),
                                         )
-                                        .text_color(t::TEXT)
+                                        .text_color(t::text())
                                         .font(egui::FontId::proportional(13.5))
                                         .desired_width(field_w - 70.0),
                                 );
@@ -235,15 +235,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 }
                 if app.podcasts.searching {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Searching…").size(12.5).color(t::MUTED));
+                    ui.label(RichText::new("Searching…").size(12.5).color(t::muted()));
                 }
                 if app.podcasts.resolving {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Reading the feed…").size(12.5).color(t::MUTED));
+                    ui.label(RichText::new("Reading the feed…").size(12.5).color(t::muted()));
                 }
                 if let Some(err) = app.podcasts.search_error.clone().or_else(|| app.podcasts.resolve_error.clone()) {
                     ui.add_space(8.0);
-                    ui.label(RichText::new(err).size(13.0).color(t::DANGER));
+                    ui.label(RichText::new(err).size(13.0).color(t::danger()));
                 }
 
                 if !app.podcasts.results.is_empty() {
@@ -289,7 +289,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                 egui::Label::new(
                                     RichText::new(value_text(&show, "name"))
                                         .font(crate::theme::semibold(16.0))
-                                        .color(t::TEXT),
+                                        .color(t::text()),
                                 )
                                 .truncate(),
                             );
@@ -302,18 +302,18 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                 author
                             };
                             ui.add(
-                                egui::Label::new(RichText::new(sub).size(13.0).color(t::MUTED)).truncate(),
+                                egui::Label::new(RichText::new(sub).size(13.0).color(t::muted())).truncate(),
                             );
                         });
                     });
                     ui.add_space(10.0);
                     if already {
                         ui.horizontal(|ui| {
-                            ui.add(crate::ui::icon("check-circle").size(16.0).color(t::ACCENT));
+                            ui.add(crate::ui::icon("check-circle").size(16.0).color(t::accent()));
                             ui.label(
                                 RichText::new("You already subscribe to this show.")
                                     .size(13.0)
-                                    .color(t::MUTED),
+                                    .color(t::muted()),
                             );
                         });
                     } else {
@@ -350,7 +350,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                 app.podcast_subscribe(&ctx);
                             }
                             if app.podcasts.subscribing {
-                                ui.label(RichText::new("Subscribing…").size(12.5).color(t::MUTED));
+                                ui.label(RichText::new("Subscribing…").size(12.5).color(t::muted()));
                             }
                             if ui.add(MaterialButton::text("Cancel")).clicked() {
                                 app.podcasts.resolved = None;
@@ -363,10 +363,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             ui.add_space(18.0);
 
             if app.podcasts.loading && app.podcasts.shows.is_empty() {
-                ui.label(RichText::new("Loading podcasts…").size(13.5).color(t::MUTED));
+                ui.label(RichText::new("Loading podcasts…").size(13.5).color(t::muted()));
             } else if let Some(err) = &app.podcasts.error {
                 if app.podcasts.shows.is_empty() {
-                    ui.label(RichText::new(format!("Could not load podcasts: {err}")).size(13.5).color(t::MUTED));
+                    ui.label(RichText::new(format!("Could not load podcasts: {err}")).size(13.5).color(t::muted()));
                     ui.add_space(8.0);
                     if ui.add(MaterialButton::filled_tonal("Try again")).clicked() {
                         app.load_podcasts(&ctx, true);
@@ -417,7 +417,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             ui.add_space(4.0);
                             let title_resp = ui.add(
                                 egui::Label::new(
-                                    RichText::new(&title).size(14.0).strong().color(t::TEXT),
+                                    RichText::new(&title).size(14.0).strong().color(t::text()),
                                 )
                                 .truncate()
                                 .selectable(false)
@@ -430,7 +430,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                 open = true;
                             }
                             ui.add(
-                                egui::Label::new(RichText::new(sub).size(12.0).color(t::MUTED))
+                                egui::Label::new(RichText::new(sub).size(12.0).color(t::muted()))
                                     .truncate()
                                     .selectable(false),
                             );
@@ -438,7 +438,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                 ui.label(
                                     RichText::new(format!("{downloaded} downloaded"))
                                         .size(11.0)
-                                        .color(t::ACCENT),
+                                        .color(t::accent()),
                                 );
                             }
                         },
@@ -466,7 +466,7 @@ fn preview_row(app: &mut App, ui: &mut Ui, row: &Value) -> bool {
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        ui.painter().rect_filled(rect, egui::CornerRadius::same(10), t::SURFACE2);
+        ui.painter().rect_filled(rect, egui::CornerRadius::same(10), t::surface2());
     }
     let cover = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 22.0), egui::vec2(44.0, 44.0));
     let key = cover_key(&value_text(row, "artwork_url"));
@@ -482,20 +482,20 @@ fn preview_row(app: &mut App, ui: &mut Ui, row: &Value) -> bool {
         egui::Align2::LEFT_CENTER,
         name,
         crate::theme::semibold(14.0),
-        t::TEXT,
+        t::text(),
     );
     ui.painter().text(
         egui::pos2(cover.right() + 12.0, rect.center().y + 9.0),
         egui::Align2::LEFT_CENTER,
         value_text(row, "author"),
         crate::theme::medium(12.5),
-        t::MUTED,
+        t::muted(),
     );
     crate::ui::icons::paint_icon(
         ui,
         egui::Rect::from_center_size(egui::pos2(rect.right() - 20.0, rect.center().y), egui::vec2(18.0, 18.0)),
         "chevron-right",
-        t::FAINT,
+        t::faint(),
     );
     resp.clicked()
 }
@@ -512,9 +512,9 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
             }
             let Some(show) = app.podcasts.show_detail.clone() else {
                 if app.podcasts.detail_loading {
-                    ui.label(RichText::new("Loading podcast…").size(14.0).color(t::MUTED));
+                    ui.label(RichText::new("Loading podcast…").size(14.0).color(t::muted()));
                 } else if let Some(err) = &app.podcasts.detail_error {
-                    ui.label(RichText::new(format!("Could not load this podcast: {err}")).size(14.0).color(t::MUTED));
+                    ui.label(RichText::new(format!("Could not load this podcast: {err}")).size(14.0).color(t::muted()));
                     ui.add_space(8.0);
                     if ui.add(MaterialButton::filled_tonal("Try again")).clicked() {
                         app.load_podcast_show(&ctx, id, true);
@@ -542,20 +542,20 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                     ui.label(
                         RichText::new("PODCAST")
                             .font(crate::theme::semibold(11.0))
-                            .color(t::FAINT),
+                            .color(t::faint()),
                     );
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(&name)
                             .font(crate::theme::display(30.0))
-                            .color(t::TEXT),
+                            .color(t::text()),
                     );
                     let sub = if author.is_empty() {
                         format!("{} episodes", episodes.len())
                     } else {
                         format!("{} · {} episodes", author, episodes.len())
                     };
-                    ui.label(RichText::new(sub).size(13.0).color(t::MUTED));
+                    ui.label(RichText::new(sub).size(13.0).color(t::muted()));
                     ui.add_space(12.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -589,7 +589,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                             }
                         }
                         if app.podcasts.show_busy {
-                            ui.label(RichText::new("Saving…").size(12.5).color(t::MUTED));
+                            ui.label(RichText::new("Saving…").size(12.5).color(t::muted()));
                         }
                         if ui
                             .add(MaterialButton::text("Unsubscribe").leading_icon("trash"))
@@ -639,7 +639,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
             if !description.is_empty() {
                 ui.add_space(14.0);
                 ui.add(
-                    egui::Label::new(RichText::new(description).size(13.5).color(t::MUTED))
+                    egui::Label::new(RichText::new(description).size(13.5).color(t::muted()))
                         .wrap()
                         .selectable(false),
                 );
@@ -647,7 +647,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
             ui.add_space(18.0);
 
             if app.podcasts.detail_loading && episodes.is_empty() {
-                ui.label(RichText::new("Loading episodes…").size(14.0).color(t::MUTED));
+                ui.label(RichText::new("Loading episodes…").size(14.0).color(t::muted()));
                 return;
             }
             if episodes.is_empty() {
@@ -687,26 +687,26 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                     child.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if downloaded {
-                    child.painter().circle_filled(btn_rect.center(), 20.0, t::ACCENT);
+                    child.painter().circle_filled(btn_rect.center(), 20.0, t::accent());
                     let ic = if is_playing { "pause" } else { "play_arrow" };
                     crate::ui::icons::paint_icon(
                         &child,
                         egui::Rect::from_center_size(btn_rect.center(), egui::vec2(17.0, 17.0)),
                         ic,
-                        t::ON_ACCENT,
+                        t::on_accent(),
                     );
                     if btn_resp.clicked() {
                         action_play = Some(ep.clone());
                     }
                 } else {
                     if btn_resp.hovered() {
-                        child.painter().rect_filled(btn_rect, egui::CornerRadius::same(10), t::SURFACE2);
+                        child.painter().rect_filled(btn_rect, egui::CornerRadius::same(10), t::surface2());
                     }
                     crate::ui::icons::paint_icon(
                         &child,
                         egui::Rect::from_center_size(btn_rect.center(), egui::vec2(18.0, 18.0)),
                         "download",
-                        t::MUTED,
+                        t::muted(),
                     );
                     if btn_resp.clicked() && !busy {
                         action_download = Some(ep_id);
@@ -725,7 +725,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                 info.add_space(8.0);
                 info.add(
                     egui::Label::new(
-                        RichText::new(&title).size(14.0).strong().color(t::TEXT),
+                        RichText::new(&title).size(14.0).strong().color(t::text()),
                     )
                     .truncate()
                     .selectable(false),
@@ -750,14 +750,14 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                 }
                 info.add(
                     egui::Label::new(
-                        RichText::new(meta.join(" · ")).size(12.0).color(t::MUTED),
+                        RichText::new(meta.join(" · ")).size(12.0).color(t::muted()),
                     )
                     .truncate()
                     .selectable(false),
                 );
                 child.add_space(10.0);
                 if busy {
-                    child.add(egui::Spinner::new().size(16.0).color(t::MUTED));
+                    child.add(egui::Spinner::new().size(16.0).color(t::muted()));
                 }
                 // Right-side actions.
                 child.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -767,7 +767,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                             .add(
                                 MaterialIconButton::standard("trash")
                                     .label("Remove download")
-                                    .icon_color(t::MUTED),
+                                    .icon_color(t::muted()),
                             )
                             .on_hover_text("Remove download")
                             .clicked()
@@ -779,7 +779,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                         .add(
                             MaterialIconButton::standard(if played { "check-circle" } else { "check" })
                                 .label(if played { "Mark unplayed" } else { "Mark played" })
-                                .icon_color(if played { t::ACCENT } else { t::MUTED }),
+                                .icon_color(if played { t::accent() } else { t::muted() }),
                         )
                         .on_hover_text(if played { "Mark unplayed" } else { "Mark played" })
                         .clicked()
@@ -787,7 +787,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                         action_played = Some((ep_id, !played));
                     }
                     if downloaded {
-                        ui.label(RichText::new("Downloaded").size(11.5).color(t::ACCENT));
+                        ui.label(RichText::new("Downloaded").size(11.5).color(t::accent()));
                     }
                 });
                 ui.add_space(2.0);
@@ -825,8 +825,8 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
             .order(egui::Order::Foreground)
             .frame(
                 egui::Frame::new()
-                    .fill(t::SURFACE)
-                    .stroke(Stroke::new(1.0, t::LINE2))
+                    .fill(t::surface())
+                    .stroke(Stroke::new(1.0, t::line2()))
                     .corner_radius(egui::CornerRadius::same(16))
                     .inner_margin(egui::Margin::same(18)),
             )
@@ -837,7 +837,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                         "Remove “{ep_title}” from this computer? It stays in the episode list and is not downloaded again."
                     ))
                     .size(13.0)
-                    .color(t::MUTED),
+                    .color(t::muted()),
                 );
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -873,8 +873,8 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
             .order(egui::Order::Foreground)
             .frame(
                 egui::Frame::new()
-                    .fill(t::SURFACE)
-                    .stroke(Stroke::new(1.0, t::LINE2))
+                    .fill(t::surface())
+                    .stroke(Stroke::new(1.0, t::line2()))
                     .corner_radius(egui::CornerRadius::same(16))
                     .inner_margin(egui::Margin::same(18)),
             )
@@ -883,7 +883,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                 ui.label(
                     RichText::new("Stop downloading new episodes? You can keep the episodes already on disk or remove them too.")
                         .size(13.0)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                 );
                 ui.add_space(14.0);
                 ui.horizontal_wrapped(|ui| {

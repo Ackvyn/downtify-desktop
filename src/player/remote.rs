@@ -14,9 +14,17 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// The tool bundled into the binary; written to the cache folder on first use
-/// when no copy sits beside the app.
+/// The tool bundled into Linux binaries; written to the cache folder on first
+/// use when no copy sits beside the app. Windows builds ship `yt-dlp.exe` in
+/// the `bin` folder beside the app instead.
+#[cfg(not(windows))]
 static YTDLP_BYTES: &[u8] = include_bytes!("../../assets/bin/yt-dlp");
+#[cfg(windows)]
+static YTDLP_BYTES: &[u8] = &[];
+
+fn ytdlp_name() -> &'static str {
+    if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" }
+}
 
 fn cache_dir() -> Option<PathBuf> {
     ProjectDirs::from("", "", "Downtify").map(|d| d.cache_dir().to_path_buf())
@@ -35,26 +43,30 @@ fn tool_path() -> Result<PathBuf, String> {
                 return Some(p);
             }
         }
+        let name = ytdlp_name();
         if let Ok(exe) = std::env::current_exe() {
             if let Some(dir) = exe.parent() {
-                for rel in ["assets/bin/yt-dlp", "../assets/bin/yt-dlp", "bin/yt-dlp"] {
-                    let p = dir.join(rel);
+                for rel in ["bin", "assets/bin", "../assets/bin"] {
+                    let p = dir.join(rel).join(name);
                     if p.is_file() {
                         return Some(p);
                     }
                 }
             }
         }
-        let local = PathBuf::from("assets/bin/yt-dlp");
-        if local.is_file() {
-            return Some(local);
-        }
-        if let Some(dir) = cache_dir() {
-            let p = dir.join("bin").join("yt-dlp");
+        for rel in ["bin", "assets/bin"] {
+            let p = PathBuf::from(rel).join(name);
             if p.is_file() {
                 return Some(p);
             }
-            if std::fs::create_dir_all(p.parent().unwrap_or(&dir)).is_ok()
+        }
+        if let Some(dir) = cache_dir() {
+            let p = dir.join("bin").join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+            if !YTDLP_BYTES.is_empty()
+                && std::fs::create_dir_all(p.parent().unwrap_or(&dir)).is_ok()
                 && std::fs::write(&p, YTDLP_BYTES).is_ok()
             {
                 #[cfg(unix)]
@@ -65,7 +77,7 @@ fn tool_path() -> Result<PathBuf, String> {
                 return Some(p);
             }
         }
-        Some(PathBuf::from("yt-dlp"))
+        Some(PathBuf::from(name))
     })
     .clone()
     .ok_or_else(|| "The audio helper is not available.".to_string())

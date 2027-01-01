@@ -84,20 +84,20 @@ fn period_label(days: u32) -> &'static str {
 
 fn chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let font = if selected { crate::theme::semibold(13.5) } else { crate::theme::medium(13.5) };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t::text());
     let w = galley.size().x + 28.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w.ceil(), 36.0), Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let bg = if selected { t::RAISED } else if hovered { t::SURFACE } else { t::SURFACE2 };
+    let bg = if selected { t::raised() } else if hovered { t::surface() } else { t::surface2() };
     ui.painter().rect_filled(rect, egui::CornerRadius::same(10), bg);
     if selected {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(10),
-            Stroke::new(1.0, t::LINE3),
+            Stroke::new(1.0, t::line3()),
             egui::StrokeKind::Inside,
         );
     }
@@ -106,15 +106,15 @@ fn chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
         egui::Align2::CENTER_CENTER,
         label,
         font,
-        if selected { t::TEXT } else { t::TEXT2 },
+        if selected { t::text() } else { t::text2() },
     );
     resp.clicked()
 }
 
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
-        .fill(t::SURFACE)
-        .stroke(Stroke::new(1.0, t::LINE2))
+        .fill(t::surface())
+        .stroke(Stroke::new(1.0, t::line2()))
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
@@ -125,11 +125,11 @@ fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 fn paint_tile(ui: &mut Ui, rect: egui::Rect, label: &str, value: &str, hint: Option<&str>) {
     let p = ui.painter();
-    p.rect_filled(rect, egui::CornerRadius::same(14), t::SURFACE);
+    p.rect_filled(rect, egui::CornerRadius::same(14), t::surface());
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(14),
-        Stroke::new(1.0, t::LINE2),
+        Stroke::new(1.0, t::line2()),
         egui::StrokeKind::Inside,
     );
     let x = rect.left() + 14.0;
@@ -138,14 +138,14 @@ fn paint_tile(ui: &mut Ui, rect: egui::Rect, label: &str, value: &str, hint: Opt
         egui::Align2::LEFT_CENTER,
         label.to_uppercase(),
         crate::theme::semibold(10.5),
-        t::FAINT,
+        t::faint(),
     );
     p.text(
         egui::pos2(x, rect.top() + 39.0),
         egui::Align2::LEFT_CENTER,
         value,
         crate::theme::semibold(21.0),
-        t::TEXT,
+        t::text(),
     );
     if let Some(hint) = hint {
         p.text(
@@ -153,7 +153,7 @@ fn paint_tile(ui: &mut Ui, rect: egui::Rect, label: &str, value: &str, hint: Opt
             egui::Align2::LEFT_CENTER,
             hint,
             crate::theme::medium(11.0),
-            t::MUTED,
+            t::muted(),
         );
     }
 }
@@ -161,10 +161,10 @@ fn paint_tile(ui: &mut Ui, rect: egui::Rect, label: &str, value: &str, hint: Opt
 fn bar(ui: &mut Ui, share: f64) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 6.0), Sense::hover());
-    ui.painter().rect_filled(rect, egui::CornerRadius::same(3), t::SURFACE2);
+    ui.painter().rect_filled(rect, egui::CornerRadius::same(3), t::surface2());
     let fill_w = (w * share.clamp(0.02, 1.0) as f32).max(3.0);
     let fill = egui::Rect::from_min_size(rect.min, egui::vec2(fill_w, 6.0));
-    ui.painter().rect_filled(fill, egui::CornerRadius::same(3), t::ACCENT);
+    ui.painter().rect_filled(fill, egui::CornerRadius::same(3), t::accent());
 }
 
 fn rank_row(ui: &mut Ui, rank: usize, name: &str, detail: &str, figure: &str, share: f64) {
@@ -174,7 +174,7 @@ fn rank_row(ui: &mut Ui, rank: usize, name: &str, detail: &str, figure: &str, sh
             egui::vec2(20.0, 20.0),
             Layout::left_to_right(Align::Min),
             |ui| {
-                ui.label(RichText::new(rank.to_string()).size(12.5).color(t::FAINT));
+                ui.label(RichText::new(rank.to_string()).size(12.5).color(t::faint()));
             },
         );
         ui.vertical(|ui| {
@@ -182,18 +182,18 @@ fn rank_row(ui: &mut Ui, rank: usize, name: &str, detail: &str, figure: &str, sh
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(
-                        egui::Label::new(RichText::new(name).size(14.0).strong().color(t::TEXT))
+                        egui::Label::new(RichText::new(name).size(14.0).strong().color(t::text()))
                             .truncate()
                             .selectable(false),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(figure).size(12.5).color(t::MUTED));
+                        ui.label(RichText::new(figure).size(12.5).color(t::muted()));
                     });
                 });
             });
             if !detail.is_empty() {
                 ui.add(
-                    egui::Label::new(RichText::new(detail).size(12.0).color(t::MUTED))
+                    egui::Label::new(RichText::new(detail).size(12.0).color(t::muted()))
                         .truncate()
                         .selectable(false),
                 );
@@ -207,7 +207,7 @@ fn rank_row(ui: &mut Ui, rank: usize, name: &str, detail: &str, figure: &str, sh
 
 fn activity_chart(ui: &mut Ui, series: &[Value]) {
     if series.is_empty() {
-        ui.label(RichText::new("No activity in this period.").size(14.0).color(t::MUTED));
+        ui.label(RichText::new("No activity in this period.").size(14.0).color(t::muted()));
         return;
     }
     let max_plays = series
@@ -245,25 +245,25 @@ fn activity_chart(ui: &mut Ui, series: &[Value]) {
     ui.label(
         RichText::new("PLAYS")
             .font(crate::theme::semibold(10.5))
-            .color(t::FAINT),
+            .color(t::faint()),
     );
     ui.add_space(4.0);
-    draw_bars(ui, "plays", max_plays, 96.0, t::ACCENT);
+    draw_bars(ui, "plays", max_plays, 96.0, t::accent());
     ui.add_space(14.0);
     ui.label(
         RichText::new("SONGS DOWNLOADED")
             .font(crate::theme::semibold(10.5))
-            .color(t::FAINT),
+            .color(t::faint()),
     );
     ui.add_space(4.0);
-    draw_bars(ui, "songs", max_songs, 50.0, t::MUTED);
+    draw_bars(ui, "songs", max_songs, 50.0, t::muted());
     ui.add_space(8.0);
     let first = text(series.first(), "start");
     let last = text(series.last(), "end");
     ui.horizontal(|ui| {
-        ui.label(RichText::new(first).size(11.0).color(t::FAINT));
+        ui.label(RichText::new(first).size(11.0).color(t::faint()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(last).size(11.0).color(t::FAINT));
+            ui.label(RichText::new(last).size(11.0).color(t::faint()));
         });
     });
 }
@@ -352,20 +352,20 @@ fn year_card(ui: &mut Ui, year: i32, width: f32) -> bool {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let p = ui.painter();
-    p.rect_filled(rect, egui::CornerRadius::same(16), t::SURFACE);
+    p.rect_filled(rect, egui::CornerRadius::same(16), t::surface());
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(16),
-        Stroke::new(1.0, if hovered { t::LINE3 } else { t::LINE2 }),
+        Stroke::new(1.0, if hovered { t::line3() } else { t::line2() }),
         egui::StrokeKind::Inside,
     );
     let ic_center = egui::pos2(rect.left() + 40.0, rect.center().y);
-    p.circle_filled(ic_center, 22.0, t::ACCENT);
+    p.circle_filled(ic_center, 22.0, t::accent());
     crate::ui::icons::paint_icon(
         ui,
         egui::Rect::from_center_size(ic_center, egui::vec2(20.0, 20.0)),
         "sparkle",
-        t::ON_ACCENT,
+        t::on_accent(),
     );
     let tx = rect.left() + 76.0;
     p.text(
@@ -373,20 +373,20 @@ fn year_card(ui: &mut Ui, year: i32, width: f32) -> bool {
         egui::Align2::LEFT_CENTER,
         format!("Your {year} in music"),
         crate::theme::display_semibold(16.0),
-        t::TEXT,
+        t::text(),
     );
     p.text(
         egui::pos2(tx, rect.center().y + 11.0),
         egui::Align2::LEFT_CENTER,
         "Your top artists, songs and genres, and how much you listened.",
         crate::theme::medium(13.0),
-        t::MUTED,
+        t::muted(),
     );
     crate::ui::icons::paint_icon(
         ui,
         egui::Rect::from_center_size(egui::pos2(rect.right() - 22.0, rect.center().y), egui::vec2(18.0, 18.0)),
         "chevron-right",
-        t::MUTED,
+        t::muted(),
     );
     resp.clicked()
 }
@@ -400,14 +400,14 @@ fn back_link(ui: &mut Ui) -> bool {
         ui,
         egui::Rect::from_center_size(egui::pos2(rect.left() + 7.5, rect.center().y), egui::vec2(15.0, 15.0)),
         "chevron-left",
-        if resp.hovered() { t::TEXT2 } else { t::MUTED },
+        if resp.hovered() { t::text2() } else { t::muted() },
     );
     ui.painter().text(
         egui::pos2(rect.left() + 20.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         "Stats",
         crate::theme::medium(13.0),
-        if resp.hovered() { t::TEXT2 } else { t::MUTED },
+        if resp.hovered() { t::text2() } else { t::muted() },
     );
     resp.clicked()
 }
@@ -420,38 +420,38 @@ fn year_select(ui: &mut Ui, year: i32, options: &[i32]) -> Option<i32> {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let p = ui.painter();
-    p.rect_filled(rect, egui::CornerRadius::same(10), if hovered { t::SURFACE2 } else { t::SURFACE });
+    p.rect_filled(rect, egui::CornerRadius::same(10), if hovered { t::surface2() } else { t::surface() });
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(10),
-        Stroke::new(1.0, if hovered { t::LINE3 } else { t::LINE2 }),
+        Stroke::new(1.0, if hovered { t::line3() } else { t::line2() }),
         egui::StrokeKind::Inside,
     );
     crate::ui::icons::paint_icon(
         ui,
         egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::vec2(16.0, 16.0)),
         "calendar",
-        t::MUTED,
+        t::muted(),
     );
     p.text(
         egui::pos2(rect.left() + 42.0, rect.center().y - 8.0),
         egui::Align2::LEFT_CENTER,
         "Year",
         crate::theme::semibold(9.5),
-        t::FAINT,
+        t::faint(),
     );
     p.text(
         egui::pos2(rect.left() + 42.0, rect.center().y + 8.0),
         egui::Align2::LEFT_CENTER,
         year.to_string(),
         crate::theme::semibold(14.0),
-        t::TEXT,
+        t::text(),
     );
     crate::ui::icons::paint_icon(
         ui,
         egui::Rect::from_center_size(egui::pos2(rect.right() - 18.0, rect.center().y), egui::vec2(16.0, 16.0)),
         "chevron-down",
-        t::MUTED,
+        t::muted(),
     );
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_min_width(110.0);
@@ -460,7 +460,7 @@ fn year_select(ui: &mut Ui, year: i32, options: &[i32]) -> Option<i32> {
             let resp = ui.add(
                 MaterialButton::text(y.to_string())
                     .leading_icon(if selected { "check" } else { "calendar" })
-                    .text_color(if selected { t::TEXT } else { t::TEXT2 }),
+                    .text_color(if selected { t::text() } else { t::text2() }),
             );
             if resp.clicked() {
                 picked = Some(*y);
@@ -476,7 +476,7 @@ fn recap_list_card(app: &mut App, ui: &mut Ui, title: &str, rows: &[Value], kind
         ui.label(
             RichText::new(title)
                 .font(crate::theme::semibold(15.0))
-                .color(t::TEXT),
+                .color(t::text()),
         );
         ui.add_space(10.0);
         let (ic, corner, round) = match kind {
@@ -485,7 +485,7 @@ fn recap_list_card(app: &mut App, ui: &mut Ui, title: &str, rows: &[Value], kind
             _ => ("disc", 8, false),
         };
         if rows.is_empty() {
-            ui.label(RichText::new("No plays in this period.").size(13.5).color(t::MUTED));
+            ui.label(RichText::new("No plays in this period.").size(13.5).color(t::muted()));
         }
         for (i, row) in rows.iter().take(10).enumerate() {
             let name = match kind {
@@ -506,7 +506,7 @@ fn recap_list_card(app: &mut App, ui: &mut Ui, title: &str, rows: &[Value], kind
                     egui::vec2(18.0, 48.0),
                     Layout::right_to_left(Align::Center),
                     |ui| {
-                        ui.label(RichText::new((i + 1).to_string()).size(13.0).color(t::FAINT));
+                        ui.label(RichText::new((i + 1).to_string()).size(13.0).color(t::faint()));
                     },
                 );
                 crate::ui::cover_image_icon(app, ui, key.as_deref(), 48.0, corner, ic);
@@ -522,14 +522,14 @@ fn recap_list_card(app: &mut App, ui: &mut Ui, title: &str, rows: &[Value], kind
                             egui::Label::new(
                                 RichText::new(&name)
                                     .font(crate::theme::medium(14.0))
-                                    .color(t::TEXT),
+                                    .color(t::text()),
                             )
                             .truncate()
                             .selectable(false),
                         );
                         if !detail.is_empty() {
                             ui.add(
-                                egui::Label::new(RichText::new(&detail).size(12.5).color(t::MUTED))
+                                egui::Label::new(RichText::new(&detail).size(12.5).color(t::muted()))
                                     .truncate()
                                     .selectable(false),
                             );
@@ -537,7 +537,7 @@ fn recap_list_card(app: &mut App, ui: &mut Ui, title: &str, rows: &[Value], kind
                     },
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(plays_label(plays)).size(13.0).color(t::MUTED));
+                    ui.label(RichText::new(plays_label(plays)).size(13.0).color(t::muted()));
                 });
             });
             ui.add_space(10.0);
@@ -573,7 +573,7 @@ fn month_chart(ui: &mut Ui, months: &[Value]) {
         } else {
             38
         };
-        let c = egui::Color32::from_rgba_unmultiplied(t::ACCENT.r(), t::ACCENT.g(), t::ACCENT.b(), alpha);
+        let c = egui::Color32::from_rgba_unmultiplied(t::accent().r(), t::accent().g(), t::accent().b(), alpha);
         ui.painter().rect_filled(bar, egui::CornerRadius::same(2), c);
     }
     let (lrect, _) = ui.allocate_exact_size(egui::vec2(w, 20.0), Sense::hover());
@@ -586,7 +586,7 @@ fn month_chart(ui: &mut Ui, months: &[Value]) {
             egui::Align2::CENTER_CENTER,
             *initial,
             if top { crate::theme::semibold(11.0) } else { crate::theme::medium(11.0) },
-            if top { t::ACCENT } else { t::FAINT },
+            if top { t::accent() } else { t::faint() },
         );
     }
 }
@@ -603,12 +603,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Stats").font(crate::theme::display(32.0)).color(t::TEXT));
+                    ui.label(RichText::new("Stats").font(crate::theme::display(32.0)).color(t::text()));
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new("What you listen to and what you download.")
                             .size(13.5)
-                            .color(t::MUTED),
+                            .color(t::muted()),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -629,7 +629,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         app.load_stats_force(&ctx);
                     }
                     if app.stats.loading {
-                        ui.label(RichText::new("Refreshing…").size(12.5).color(t::MUTED));
+                        ui.label(RichText::new("Refreshing…").size(12.5).color(t::muted()));
                     }
                 });
             });
@@ -648,8 +648,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
             if app.stats.data.is_some() && !app.stats.loading && (app.stats.error.is_some() || app.stats.from_cache) {
                 egui::Frame::new()
-                    .fill(t::SURFACE)
-                    .stroke(Stroke::new(1.0, t::LINE2))
+                    .fill(t::surface())
+                    .stroke(Stroke::new(1.0, t::line2()))
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
@@ -665,10 +665,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let Some(data) = app.stats.data.clone() else {
                 if app.stats.loading {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Loading stats…").size(14.0).color(t::MUTED));
+                    ui.label(RichText::new("Loading stats…").size(14.0).color(t::muted()));
                 } else if let Some(err) = &app.stats.error {
                     ui.add_space(8.0);
-                    ui.label(RichText::new(format!("Could not load stats: {err}")).size(14.0).color(t::MUTED));
+                    ui.label(RichText::new(format!("Could not load stats: {err}")).size(14.0).color(t::muted()));
                     ui.add_space(8.0);
                     if ui.add(MaterialButton::filled_tonal("Try again")).clicked() {
                         app.load_stats_force(&ctx);
@@ -682,8 +682,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let series = arr(Some(&data), "series");
             if data.get("tracked_since").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
                 egui::Frame::new()
-                    .fill(t::SURFACE)
-                    .stroke(Stroke::new(1.0, t::LINE2))
+                    .fill(t::surface())
+                    .stroke(Stroke::new(1.0, t::line2()))
                     .corner_radius(egui::CornerRadius::same(14))
                     .inner_margin(egui::Margin::symmetric(16, 14))
                     .show(ui, |ui| {
@@ -691,13 +691,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         ui.label(
                             RichText::new("Stats start now")
                                 .font(crate::theme::semibold(14.0))
-                                .color(t::TEXT),
+                                .color(t::text()),
                         );
                         ui.add_space(2.0);
                         ui.label(
                             RichText::new("Play songs or stream them on this account and the numbers appear here.")
                                 .size(13.0)
-                                .color(t::MUTED),
+                                .color(t::muted()),
                         );
                     });
                 ui.add_space(12.0);
@@ -766,7 +766,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("Over time")
                         .font(crate::theme::semibold(15.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.add_space(2.0);
                 let unit = data.get("unit").and_then(|v| v.as_str()).unwrap_or("day");
@@ -775,7 +775,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     "week" => "per week",
                     _ => "per day",
                 };
-                ui.label(RichText::new(per).size(12.5).color(t::MUTED));
+                ui.label(RichText::new(per).size(12.5).color(t::muted()));
                 ui.add_space(10.0);
                 activity_chart(ui, series);
             });
@@ -814,11 +814,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             ui.label(
                                 RichText::new(*title)
                                     .font(crate::theme::semibold(15.0))
-                                    .color(t::TEXT),
+                                    .color(t::text()),
                             );
                             ui.add_space(10.0);
                             if rows.is_empty() {
-                                ui.label(RichText::new("No plays in this period.").size(13.5).color(t::MUTED));
+                                ui.label(RichText::new("No plays in this period.").size(13.5).color(t::muted()));
                             }
                             for (i, row) in rows.iter().take(10).enumerate() {
                                 let plays = num(Some(row), "plays");
@@ -852,11 +852,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         ui.label(
                             RichText::new(title)
                                 .font(crate::theme::semibold(15.0))
-                                .color(t::TEXT),
+                                .color(t::text()),
                         );
                         ui.add_space(10.0);
                         if rows.is_empty() {
-                            ui.label(RichText::new("No plays in this period.").size(13.5).color(t::MUTED));
+                            ui.label(RichText::new("No plays in this period.").size(13.5).color(t::muted()));
                         }
                         for (i, row) in rows.iter().take(10).enumerate() {
                             let plays = num(Some(row), "plays");
@@ -899,12 +899,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("Genres")
                         .font(crate::theme::semibold(15.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
-                ui.label(RichText::new("What you played, by genre.").size(12.5).color(t::MUTED));
+                ui.label(RichText::new("What you played, by genre.").size(12.5).color(t::muted()));
                 ui.add_space(10.0);
                 if genres.is_empty() {
-                    ui.label(RichText::new("No genres in this period.").size(13.5).color(t::MUTED));
+                    ui.label(RichText::new("No genres in this period.").size(13.5).color(t::muted()));
                 }
                 for row in genres.iter().take(10) {
                     let plays = num(Some(row), "plays");
@@ -913,7 +913,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(text(Some(row), "name")).size(14.0).strong().color(t::TEXT),
+                                    RichText::new(text(Some(row), "name")).size(14.0).strong().color(t::text()),
                                 )
                                 .truncate()
                                 .selectable(false),
@@ -926,7 +926,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                         fmt_count(plays)
                                     ))
                                     .size(12.5)
-                                    .color(t::MUTED),
+                                    .color(t::muted()),
                                 );
                             });
                         });
@@ -944,7 +944,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             ((other_plays / total_plays) * 100.0).round() as i64
                         ))
                         .size(12.5)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                     );
                 }
                 let none_plays = num(none, "plays");
@@ -952,7 +952,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     ui.label(
                         RichText::new(format!("No genre · {} plays", fmt_count(none_plays)))
                             .size(12.5)
-                            .color(t::MUTED),
+                            .color(t::muted()),
                     );
                 }
             };
@@ -960,16 +960,16 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("Your downloads")
                         .font(crate::theme::semibold(15.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.label(
                     RichText::new("Artists with the most songs downloaded.")
                         .size(12.5)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                 );
                 ui.add_space(10.0);
                 if dl_rows.is_empty() {
-                    ui.label(RichText::new("No downloads yet.").size(13.5).color(t::MUTED));
+                    ui.label(RichText::new("No downloads yet.").size(13.5).color(t::muted()));
                 }
                 for (i, row) in dl_rows.iter().take(10).enumerate() {
                     let bytes = num(Some(row), "bytes");
@@ -1001,11 +1001,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 let date = since.get(..10).unwrap_or(since);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.add(crate::ui::icon("info").size(15.0).color(t::FAINT));
+                    ui.add(crate::ui::icon("info").size(15.0).color(t::faint()));
                     ui.label(
                         RichText::new(format!("Stats are tracked since {date}."))
                             .size(12.5)
-                            .color(t::MUTED),
+                            .color(t::muted()),
                     );
                 });
             }
@@ -1022,8 +1022,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             .order(egui::Order::Foreground)
             .frame(
                 egui::Frame::new()
-                    .fill(t::SURFACE)
-                    .stroke(Stroke::new(1.0, t::LINE2))
+                    .fill(t::surface())
+                    .stroke(Stroke::new(1.0, t::line2()))
                     .corner_radius(egui::CornerRadius::same(16))
                     .inner_margin(egui::Margin::same(18)),
             )
@@ -1032,7 +1032,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new("This forgets every counted play on your account. Your library and likes are not changed.")
                         .size(13.0)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                 );
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -1061,11 +1061,11 @@ fn metric_shell(ui: &mut Ui, icon_name: &str, label: &str, add: impl FnOnce(&mut
     card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            ui.add(crate::ui::icon(icon_name).size(14.0).color(t::ACCENT));
+            ui.add(crate::ui::icon(icon_name).size(14.0).color(t::accent()));
             ui.label(
                 RichText::new(label)
                     .font(crate::theme::semibold(10.5))
-                    .color(t::FAINT),
+                    .color(t::faint()),
             );
         });
         ui.add_space(6.0);
@@ -1107,7 +1107,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                     ui.label(
                         RichText::new("Your year in music")
                             .font(crate::theme::display(32.0))
-                            .color(t::TEXT),
+                            .color(t::text()),
                     );
                     let subtitle = data_opt
                         .as_ref()
@@ -1119,7 +1119,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                         .unwrap_or_default();
                     if !subtitle.is_empty() {
                         ui.add_space(2.0);
-                        ui.label(RichText::new(subtitle).size(13.5).color(t::MUTED));
+                        ui.label(RichText::new(subtitle).size(13.5).color(t::muted()));
                     }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1140,8 +1140,8 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
 
             if data_opt.is_some() && !app.recap.loading && (app.recap.error.is_some() || app.recap.from_cache) {
                 egui::Frame::new()
-                    .fill(t::SURFACE)
-                    .stroke(Stroke::new(1.0, t::LINE2))
+                    .fill(t::surface())
+                    .stroke(Stroke::new(1.0, t::line2()))
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
@@ -1157,13 +1157,13 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
             let Some(data) = data_opt else {
                 if app.recap.loading {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Loading your year in music…").size(14.0).color(t::MUTED));
+                    ui.label(RichText::new("Loading your year in music…").size(14.0).color(t::muted()));
                 } else if let Some(err) = &app.recap.error {
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new(format!("Couldn't load your year in music: {err}"))
                             .size(14.0)
-                            .color(t::MUTED),
+                            .color(t::muted()),
                     );
                     ui.add_space(8.0);
                     if ui.add(MaterialButton::filled_tonal("Try again")).clicked() {
@@ -1179,24 +1179,24 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                 card(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 22.0, t::SURFACE2);
+                        ui.painter().circle_filled(rect.center(), 22.0, t::surface2());
                         crate::ui::icons::paint_icon(
                             ui,
                             egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0)),
                             "chart-column",
-                            t::MUTED,
+                            t::muted(),
                         );
                         ui.add_space(10.0);
                         ui.label(
                             RichText::new(format!("No plays in {year}"))
                                 .font(crate::theme::semibold(16.0))
-                                .color(t::TEXT),
+                                .color(t::text()),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("A song counts once half of it (or four minutes) has played.")
                                 .size(13.0)
-                                .color(t::MUTED),
+                                .color(t::muted()),
                         );
                         ui.add_space(10.0);
                         ui.horizontal_wrapped(|ui| {
@@ -1221,19 +1221,19 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                 card(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
-                        ui.add(crate::ui::icon("info").size(18.0).color(t::ACCENT));
+                        ui.add(crate::ui::icon("info").size(18.0).color(t::accent()));
                         ui.vertical(|ui| {
                             ui.label(
                                 RichText::new(format!("Since {date}"))
                                     .font(crate::theme::semibold(14.0))
-                                    .color(t::TEXT),
+                                    .color(t::text()),
                             );
                             ui.label(
                                 RichText::new(format!(
                                     "Downtify started counting the songs you play on {date}, so your year starts there."
                                 ))
                                 .size(13.0)
-                                .color(t::MUTED),
+                                .color(t::muted()),
                             );
                         });
                     });
@@ -1255,19 +1255,19 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                 ui.label(
                     RichText::new("MINUTES LISTENED")
                         .font(crate::theme::semibold(10.5))
-                        .color(t::ACCENT),
+                        .color(t::accent()),
                 );
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(fmt_count(minutes))
                         .font(crate::theme::display(46.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(format!("{} of music", fmt_time(seconds)))
                         .size(13.5)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                 );
             };
             let tiles_ui = |ui: &mut Ui| {
@@ -1281,14 +1281,14 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                         egui::Align2::LEFT_CENTER,
                         label.to_uppercase(),
                         crate::theme::semibold(10.5),
-                        t::FAINT,
+                        t::faint(),
                     );
                     ui.painter().text(
                         egui::pos2(x, row.top() + 44.0),
                         egui::Align2::LEFT_CENTER,
                         value,
                         crate::theme::display_semibold(24.0),
-                        t::TEXT,
+                        t::text(),
                     );
                 }
             };
@@ -1389,19 +1389,19 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                 ui.label(
                     RichText::new("Top genres")
                         .font(crate::theme::semibold(15.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.label(
                     RichText::new("Your plays by each song's genre tag.")
                         .size(12.5)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                 );
                 ui.add_space(10.0);
                 if genres.is_empty() {
                     ui.label(
                         RichText::new("None of the songs played has a genre tag.")
                             .size(13.5)
-                            .color(t::MUTED),
+                            .color(t::muted()),
                     );
                 }
                 for row in genres.iter().take(5) {
@@ -1413,7 +1413,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                 egui::Label::new(
                                     RichText::new(text(Some(row), "name"))
                                         .font(crate::theme::medium(14.0))
-                                        .color(t::TEXT),
+                                        .color(t::text()),
                                 )
                                 .truncate()
                                 .selectable(false),
@@ -1426,7 +1426,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                         plays_label(p)
                                     ))
                                     .size(13.0)
-                                    .color(t::MUTED),
+                                    .color(t::muted()),
                                 );
                             });
                         });
@@ -1440,9 +1440,9 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                 ui.label(
                     RichText::new("Month by month")
                         .font(crate::theme::semibold(15.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
-                ui.label(RichText::new(month_desc.clone()).size(12.5).color(t::MUTED));
+                ui.label(RichText::new(month_desc.clone()).size(12.5).color(t::muted()));
                 ui.add_space(10.0);
                 month_chart(ui, months);
             };
@@ -1489,7 +1489,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                 false,
                                             ))
                                             .font(crate::theme::display_semibold(18.0))
-                                            .color(t::TEXT),
+                                            .color(t::text()),
                                         );
                                         ui.add_space(2.0);
                                         ui.label(
@@ -1499,7 +1499,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                 fmt_time(num(Some(b), "seconds"))
                                             ))
                                             .size(13.0)
-                                            .color(t::MUTED),
+                                            .color(t::muted()),
                                         );
                                     });
                                 }
@@ -1516,7 +1516,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                         ui.label(
                                             RichText::new(label)
                                                 .font(crate::theme::display_semibold(18.0))
-                                                .color(t::TEXT),
+                                                .color(t::text()),
                                         );
                                         ui.add_space(2.0);
                                         let first = text(Some(s), "first");
@@ -1526,7 +1526,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                         } else {
                                             format!("{} – {}", short_date(first), short_date(last))
                                         };
-                                        ui.label(RichText::new(range).size(13.0).color(t::MUTED));
+                                        ui.label(RichText::new(range).size(13.0).color(t::muted()));
                                     });
                                 }
                             }
@@ -1544,7 +1544,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                     egui::Label::new(
                                                         RichText::new(text(Some(f), "title"))
                                                             .font(crate::theme::semibold(14.0))
-                                                            .color(t::TEXT),
+                                                            .color(t::text()),
                                                     )
                                                     .truncate()
                                                     .selectable(false),
@@ -1553,7 +1553,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                     egui::Label::new(
                                                         RichText::new(text(Some(f), "artist"))
                                                             .size(12.5)
-                                                            .color(t::MUTED),
+                                                            .color(t::muted()),
                                                     )
                                                     .truncate()
                                                     .selectable(false),
@@ -1567,7 +1567,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                 false,
                                             ))
                                             .size(12.5)
-                                            .color(t::MUTED),
+                                            .color(t::muted()),
                                         );
                                     });
                                 }
@@ -1579,7 +1579,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                         ui.label(
                                             RichText::new(fmt_count(count))
                                                 .font(crate::theme::display_semibold(18.0))
-                                                .color(t::TEXT),
+                                                .color(t::text()),
                                         );
                                         ui.label(
                                             RichText::new(if count.round() as u64 == 1 {
@@ -1588,7 +1588,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                 "artists you played for the first time".to_string()
                                             })
                                             .size(13.0)
-                                            .color(t::MUTED),
+                                            .color(t::muted()),
                                         );
                                         let top = arr(new_artists, "top");
                                         ui.add_space(6.0);
@@ -1598,7 +1598,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                         let mut row_w = 0.0_f32;
                                         for artist in top.iter().take(10) {
                                             let name = text(Some(artist), "name");
-                                            let tw = ui.painter().layout_no_wrap(name.to_string(), font.clone(), t::TEXT2).size().x;
+                                            let tw = ui.painter().layout_no_wrap(name.to_string(), font.clone(), t::text2()).size().x;
                                             let cw = (tw + 24.0 + 6.0 + 12.0 + 2.0).ceil();
                                             if !rows.last().unwrap().is_empty() && row_w + 6.0 + cw > avail {
                                                 rows.push(Vec::new());
@@ -1618,7 +1618,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                     let cover = text(Some(artist), "cover_file");
                                                     let key = (!cover.is_empty()).then(|| format!("coverfile:{cover}"));
                                                     egui::Frame::new()
-                                                        .fill(t::SURFACE2)
+                                                        .fill(t::surface2())
                                                         .corner_radius(egui::CornerRadius::same(255))
                                                         .inner_margin(egui::Margin::symmetric(6, 2))
                                                         .show(ui, |ui| {
@@ -1632,7 +1632,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                                                     12,
                                                                     "user",
                                                                 );
-                                                                ui.label(RichText::new(name).size(12.5).color(t::TEXT2));
+                                                                ui.label(RichText::new(name).size(12.5).color(t::text2()));
                                                             });
                                                         });
                                                 }
@@ -1642,7 +1642,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                                         ui.label(
                                             RichText::new("No artist was new to you this year.")
                                                 .size(13.0)
-                                                .color(t::MUTED),
+                                                .color(t::muted()),
                                         );
                                     }
                                 });
@@ -1655,11 +1655,11 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add(crate::ui::icon("info").size(15.0).color(t::MUTED));
+                ui.add(crate::ui::icon("info").size(15.0).color(t::muted()));
                 ui.label(
                     RichText::new("Only you see this page. The share image is made on this computer.")
                         .size(13.0)
-                        .color(t::MUTED),
+                        .color(t::muted()),
                 );
             });
         });
@@ -1695,8 +1695,8 @@ fn share_dialog(app: &mut App, ctx: &egui::Context, year: i32) {
         .order(egui::Order::Foreground)
         .frame(
             egui::Frame::new()
-                .fill(t::SURFACE)
-                .stroke(Stroke::new(1.0, t::LINE2))
+                .fill(t::surface())
+                .stroke(Stroke::new(1.0, t::line2()))
                 .corner_radius(egui::CornerRadius::same(16))
                 .inner_margin(egui::Margin::same(20)),
         )
@@ -1706,7 +1706,7 @@ fn share_dialog(app: &mut App, ctx: &egui::Context, year: i32) {
                 ui.label(
                     RichText::new("Share your year")
                         .font(crate::theme::display_semibold(20.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
@@ -1721,7 +1721,7 @@ fn share_dialog(app: &mut App, ctx: &egui::Context, year: i32) {
             ui.label(
                 RichText::new("The image is made here, on this computer: nothing is sent anywhere unless you share it.")
                     .size(13.0)
-                    .color(t::MUTED),
+                    .color(t::muted()),
             );
             ui.add_space(12.0);
             let current = app.recap.share_format;
@@ -1790,11 +1790,11 @@ fn share_dialog(app: &mut App, ctx: &egui::Context, year: i32) {
                 });
             } else if app.recap.share_failed_key == Some(key) {
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Couldn't make the image.").size(13.0).color(t::DANGER));
+                    ui.label(RichText::new("Couldn't make the image.").size(13.0).color(t::danger()));
                 });
             } else {
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Making your image…").size(13.0).color(t::MUTED));
+                    ui.label(RichText::new("Making your image…").size(13.0).color(t::muted()));
                 });
             }
             ui.add_space(14.0);
@@ -1840,20 +1840,20 @@ fn share_dialog(app: &mut App, ctx: &egui::Context, year: i32) {
 
 fn segmented(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let font = if selected { crate::theme::semibold(13.0) } else { crate::theme::medium(13.0) };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), t::text());
     let w = galley.size().x + 28.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w.ceil(), 34.0), Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let bg = if selected { t::RAISED } else if hovered { t::SURFACE } else { t::SURFACE2 };
+    let bg = if selected { t::raised() } else if hovered { t::surface() } else { t::surface2() };
     ui.painter().rect_filled(rect, egui::CornerRadius::same(9), bg);
     if selected {
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(9),
-            Stroke::new(1.0, t::LINE3),
+            Stroke::new(1.0, t::line3()),
             egui::StrokeKind::Inside,
         );
     }
@@ -1862,7 +1862,7 @@ fn segmented(ui: &mut Ui, label: &str, selected: bool) -> bool {
         egui::Align2::CENTER_CENTER,
         label,
         font,
-        if selected { t::TEXT } else { t::TEXT2 },
+        if selected { t::text() } else { t::text2() },
     );
     resp.clicked()
 }

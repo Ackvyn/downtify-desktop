@@ -174,28 +174,33 @@ pub fn default_music_folder() -> Option<PathBuf> {
     None
 }
 
-pub fn find_ffmpeg() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("DOWNTIFY_FFMPEG") {
+/// Finds an FFmpeg tool: an override env var, a copy beside the app (`bin/`,
+/// `assets/bin/`), a copy in the working folder, or one on the PATH.
+fn find_tool(env_key: &str, name: &str) -> Option<PathBuf> {
+    if let Ok(p) = std::env::var(env_key) {
         let p = PathBuf::from(p);
         if p.is_file() {
             return Some(p);
         }
     }
+    let file_name = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            for rel in ["assets/bin/ffmpeg", "../assets/bin/ffmpeg", "bin/ffmpeg"] {
-                let p = dir.join(rel);
-                if p.is_file() {
-                    return Some(p);
-                }
+            for rel in ["bin", "assets/bin", "../assets/bin"] {
+                candidates.push(dir.join(rel).join(&file_name));
             }
         }
     }
-    let local = PathBuf::from("assets/bin/ffmpeg");
-    if local.is_file() {
-        return Some(local);
+    for rel in ["bin", "assets/bin"] {
+        candidates.push(PathBuf::from(rel).join(&file_name));
     }
-    if Command::new("ffmpeg")
+    for p in candidates {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if Command::new(&file_name)
         .arg("-version")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -203,9 +208,17 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
         .map(|s| s.success())
         .unwrap_or(false)
     {
-        return Some(PathBuf::from("ffmpeg"));
+        return Some(PathBuf::from(file_name));
     }
     None
+}
+
+pub fn find_ffmpeg() -> Option<PathBuf> {
+    find_tool("DOWNTIFY_FFMPEG", "ffmpeg")
+}
+
+pub fn find_ffplay() -> Option<PathBuf> {
+    find_tool("DOWNTIFY_FFPLAY", "ffplay")
 }
 
 /// A cover image that sits beside the audio file, for example a download's

@@ -1,9 +1,12 @@
 [package]
 name = "downtify-desktop"
-version = "0.5.1-dev.1"
+version = "0.5.1-dev.2"
 edition = "2021"
 description = "Downtify desktop client — Rust port of Downtify (Ackvyn) for Android, with a Material Design 3 theme from egui-material3"
 license = "GPL-3.0"
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }

@@ -19,11 +19,11 @@ fn labeled_input(
         Layout::top_down(Align::LEFT),
         |ui| {
             ui.set_width(width);
-            ui.label(RichText::new(label).size(12.5).color(t::MUTED));
+            ui.label(RichText::new(label).size(12.5).color(t::muted()));
             ui.add_space(2.0);
             egui::Frame::new()
-                .fill(t::SURFACE)
-                .stroke(Stroke::new(1.0, t::LINE2))
+                .fill(t::surface())
+                .stroke(Stroke::new(1.0, t::line2()))
                 .corner_radius(egui::CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(12, 0))
                 .show(ui, |ui| {
@@ -35,8 +35,8 @@ fn labeled_input(
                                 .frame(egui::Frame::NONE)
                                 .margin(Margin::symmetric(0, 0))
                                 .vertical_align(Align::Center)
-                                .hint_text(RichText::new(placeholder).size(14.0).color(t::FAINT))
-                                .text_color(t::TEXT)
+                                .hint_text(RichText::new(placeholder).size(14.0).color(t::faint()))
+                                .text_color(t::text())
                                 .font(egui::FontId::proportional(14.0))
                                 .desired_width(width - 24.0),
                         )
@@ -53,11 +53,11 @@ fn tip_card(ui: &mut Ui, icon_name: &str, accent: egui::Color32, title: &str, bo
     let width = ui.available_width();
     let height = 158.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
-    ui.painter().rect_filled(rect, egui::CornerRadius::same(14), t::SURFACE);
+    ui.painter().rect_filled(rect, egui::CornerRadius::same(14), t::surface());
     ui.painter().rect_stroke(
         rect,
         egui::CornerRadius::same(14),
-        Stroke::new(1.0, t::LINE2),
+        Stroke::new(1.0, t::line2()),
         egui::StrokeKind::Inside,
     );
     let inner = rect.shrink(20.0);
@@ -73,10 +73,10 @@ fn tip_card(ui: &mut Ui, icon_name: &str, accent: egui::Color32, title: &str, bo
     let ir = egui::Rect::from_center_size(icon_rect.center(), egui::vec2(20.0, 20.0));
     paint_icon(&child, ir, icon_name, accent);
     child.add_space(8.0);
-    child.label(RichText::new(title).font(crate::theme::semibold(15.0)).color(t::TEXT));
+    child.label(RichText::new(title).font(crate::theme::semibold(15.0)).color(t::text()));
     child.add_space(2.0);
     child.add(
-        egui::Label::new(RichText::new(body).size(13.0).color(t::MUTED))
+        egui::Label::new(RichText::new(body).size(13.0).color(t::muted()))
             .wrap()
             .selectable(false),
     );
@@ -85,26 +85,26 @@ fn tip_card(ui: &mut Ui, icon_name: &str, accent: egui::Color32, title: &str, bo
 fn empty_state(ui: &mut Ui, icon_name: &str, title: &str, body: &str, retry: bool) -> bool {
     let mut clicked = false;
     egui::Frame::new()
-        .fill(t::SURFACE)
-        .stroke(Stroke::new(1.0, t::LINE2))
+        .fill(t::surface())
+        .stroke(Stroke::new(1.0, t::line2()))
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(Margin::symmetric(24, 28))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), Sense::hover());
-                ui.painter().circle_filled(rect.center(), 22.0, t::SURFACE2);
+                ui.painter().circle_filled(rect.center(), 22.0, t::surface2());
                 let ir = egui::Rect::from_center_size(rect.center(), egui::vec2(20.0, 20.0));
-                paint_icon(ui, ir, icon_name, t::MUTED);
+                paint_icon(ui, ir, icon_name, t::muted());
                 ui.add_space(10.0);
                 ui.label(
                     RichText::new(title)
                         .font(crate::theme::semibold(16.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.add_space(4.0);
                 ui.add(
-                    egui::Label::new(RichText::new(body).size(13.0).color(t::MUTED))
+                    egui::Label::new(RichText::new(body).size(13.0).color(t::muted()))
                         .wrap()
                         .selectable(false),
                 );
@@ -132,7 +132,7 @@ fn skeleton_rows(ui: &mut Ui) {
             egui::pos2(rect.left() + 10.0, rect.center().y - 20.0),
             egui::vec2(40.0, 40.0),
         );
-        ui.painter().rect_filled(cover, egui::CornerRadius::same(6), t::SURFACE2);
+        ui.painter().rect_filled(cover, egui::CornerRadius::same(6), t::surface2());
         let line1 = egui::Rect::from_min_size(
             egui::pos2(cover.right() + 12.0, rect.center().y - 13.0),
             egui::vec2((rect.width() * 0.28).clamp(80.0, 260.0), 11.0),
@@ -141,8 +141,8 @@ fn skeleton_rows(ui: &mut Ui) {
             egui::pos2(line1.left(), rect.center().y + 3.0),
             egui::vec2((rect.width() * 0.18).clamp(60.0, 180.0), 9.0),
         );
-        ui.painter().rect_filled(line1, egui::CornerRadius::same(4), t::SURFACE2);
-        ui.painter().rect_filled(line2, egui::CornerRadius::same(4), t::SURFACE2);
+        ui.painter().rect_filled(line1, egui::CornerRadius::same(4), t::surface2());
+        ui.painter().rect_filled(line2, egui::CornerRadius::same(4), t::surface2());
         ui.add_space(8.0);
     }
 }
@@ -151,13 +151,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     ui.label(
         RichText::new("Similar")
             .font(crate::theme::display(32.0))
-            .color(t::TEXT),
+            .color(t::text()),
     );
     ui.add_space(2.0);
     ui.label(
         RichText::new("Tracks that sound like one you name, from YouTube Music.")
             .size(13.5)
-            .color(t::MUTED),
+            .color(t::muted()),
     );
     ui.add_space(16.0);
 
@@ -241,7 +241,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.label(
                     RichText::new(heading)
                         .font(crate::theme::display_semibold(20.0))
-                        .color(t::TEXT),
+                        .color(t::text()),
                 );
                 ui.add_space(6.0);
                 crate::ui::search::remote_song_list(app, ui, &tracks, true);
@@ -254,7 +254,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         tip_card(
             &mut cols[0],
             "auto_awesome",
-            t::ACCENT,
+            t::accent(),
             "Start from one track",
             "Type the artist or the track — YouTube answers with what plays next after it.",
         );

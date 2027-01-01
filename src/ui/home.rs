@@ -21,20 +21,20 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             // Web HomeView hero: greeting, a big search / link box and the service hints.
             let mut go_search = false;
             egui::Frame::new()
-                .fill(crate::theme::web::SURFACE)
-                .stroke(egui::Stroke::new(1.0, crate::theme::web::LINE2))
+                .fill(crate::theme::web::surface())
+                .stroke(egui::Stroke::new(1.0, crate::theme::web::line2()))
                 .corner_radius(egui::CornerRadius::same(18))
                 .inner_margin(egui::Margin::same(28))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new("What do you want to listen to?")
                             .font(crate::theme::display(30.0))
-                            .color(crate::theme::web::TEXT),
+                            .color(crate::theme::web::text()),
                     );
                     ui.label(
                         RichText::new("Search for a song, or paste a link from Spotify, YouTube Music, Deezer or SoundCloud.")
                             .size(15.0)
-                            .color(crate::theme::web::MUTED),
+                            .color(crate::theme::web::muted()),
                     );
                     ui.add_space(16.0);
                     let is_link = CatalogLinks::is_link(&app.search.query);
@@ -43,12 +43,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         let btn_w = 126.0;
                         let box_w = (ui.available_width() - btn_w - 10.0).max(180.0);
                         let stroke = if is_link {
-                            crate::theme::web::ACCENT
+                            crate::theme::web::accent()
                         } else {
-                            crate::theme::web::LINE3
+                            crate::theme::web::line3()
                         };
                         egui::Frame::new()
-                            .fill(crate::theme::web::BG)
+                            .fill(crate::theme::web::bg())
                             .stroke(egui::Stroke::new(1.0, stroke))
                             .corner_radius(egui::CornerRadius::same(14))
                             .inner_margin(egui::Margin { left: 16, right: 14, top: 0, bottom: 0 })
@@ -58,7 +58,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                 ui.horizontal_centered(|ui| {
                                     ui.spacing_mut().item_spacing.x = 12.0;
                                     let ic = if is_link { "link" } else { "search" };
-                                    let color = if is_link { crate::theme::web::ACCENT } else { crate::theme::web::FAINT };
+                                    let color = if is_link { crate::theme::web::accent() } else { crate::theme::web::faint() };
                                     ui.add(icon(ic).size(20.0).color(color));
                                     let resp = ui.add(
                                         egui::TextEdit::singleline(&mut app.search.query)
@@ -68,9 +68,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                             .hint_text(
                                                 RichText::new("Search, or paste a Spotify or YouTube Music link")
                                                     .size(15.0)
-                                                    .color(crate::theme::web::FAINT),
+                                                    .color(crate::theme::web::faint()),
                                             )
-                                            .text_color(crate::theme::web::TEXT)
+                                            .text_color(crate::theme::web::text())
                                             .font(egui::FontId::proportional(15.0))
                                             .desired_width(ui.available_width()),
                                     );
@@ -84,11 +84,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         let btn_icon = if is_link { "download" } else { "search" };
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(btn_w, 56.0), Sense::click());
                         let bg = if resp.is_pointer_button_down_on() {
-                            crate::theme::web::ACCENT
+                            crate::theme::web::accent()
                         } else if resp.hovered() {
-                            crate::theme::web::ACCENT_HI
+                            crate::theme::web::accent_hi()
                         } else {
-                            crate::theme::web::ACCENT
+                            crate::theme::web::accent()
                         };
                         ui.painter().rect_filled(rect, egui::CornerRadius::same(14), bg);
                         if resp.hovered() {
@@ -101,13 +101,13 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                             egui::pos2(gx + 8.0, rect.center().y),
                             egui::vec2(16.0, 16.0),
                         );
-                        ui.put(ic_rect, icon(btn_icon).size(16.0).color(crate::theme::web::ON_ACCENT));
+                        ui.put(ic_rect, icon(btn_icon).size(16.0).color(crate::theme::web::on_accent()));
                         ui.painter().text(
                             egui::pos2(gx + 16.0 + 8.0, rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             label,
                             crate::theme::semibold(15.0),
-                            crate::theme::web::ON_ACCENT,
+                            crate::theme::web::on_accent(),
                         );
                         if resp.clicked() {
                             go_search = true;
@@ -117,7 +117,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     ui.label(
                         RichText::new("Spotify   ·   YouTube Music   ·   Deezer   ·   SoundCloud")
                             .size(12.0)
-                            .color(crate::theme::web::FAINT),
+                            .color(crate::theme::web::faint()),
                     );
                 });
             if go_search && !app.search.query.trim().is_empty() {

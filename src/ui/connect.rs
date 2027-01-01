@@ -13,7 +13,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             egui::Frame::new()
-                .fill(web::BG)
+                .fill(web::bg())
                 .inner_margin(Margin::symmetric(24, 24))
                 .show(ui, |ui| {
                     let full = ui.available_size();
@@ -35,8 +35,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         |ui| {
                             ui.set_max_width(width);
                             egui::Frame::new()
-                                .fill(web::SURFACE)
-                                .stroke(Stroke::new(1.0, web::LINE2))
+                                .fill(web::surface())
+                                .stroke(Stroke::new(1.0, web::line2()))
                                 .corner_radius(CornerRadius::same(18))
                                 .inner_margin(Margin::same(28))
                                 .show(ui, |ui| {
@@ -50,7 +50,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                 });
                             ui.add_space(14.0);
                             if let Some((text, _)) = &app.toast {
-                                ui.label(RichText::new(text).size(12.0).color(web::MUTED));
+                                ui.label(RichText::new(text).size(12.0).color(web::muted()));
                                 ui.add_space(4.0);
                             }
                             ui.label(
@@ -59,7 +59,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                      Use https for anything beyond it.",
                                 )
                                 .size(11.5)
-                                .color(web::FAINT),
+                                .color(web::faint()),
                             );
                         },
                     );
@@ -78,30 +78,30 @@ fn brand_header(app: &App, ui: &mut Ui, title: &str, body: &str) {
                 Color32::WHITE,
             );
         } else {
-            ui.painter().circle_filled(rect.center(), 24.0, web::ACCENT);
-            crate::ui::icons::paint_icon(ui, rect.shrink(12.0), "music", web::ON_ACCENT);
+            ui.painter().circle_filled(rect.center(), 24.0, web::accent());
+            crate::ui::icons::paint_icon(ui, rect.shrink(12.0), "music", web::on_accent());
         }
         ui.add_space(10.0);
-        ui.label(RichText::new(title).font(theme::display(24.0)).color(web::TEXT));
+        ui.label(RichText::new(title).font(theme::display(24.0)).color(web::text()));
         ui.add_space(4.0);
-        ui.label(RichText::new(body).size(13.5).color(web::MUTED));
+        ui.label(RichText::new(body).size(13.5).color(web::muted()));
     });
     ui.add_space(20.0);
 }
 
 fn error_label(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(text).size(12.5).color(web::DANGER));
+    ui.label(RichText::new(text).size(12.5).color(web::danger()));
 }
 
 /// A web-style outlined input: label above, icon inside a 44 px dark field.
 fn web_field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, icon_name: &str, password: bool) -> Response {
-    ui.label(RichText::new(label).size(12.5).color(web::MUTED));
+    ui.label(RichText::new(label).size(12.5).color(web::muted()));
     ui.add_space(5.0);
     let mut edit_resp: Option<Response> = None;
     let frame = egui::Frame::new()
-        .fill(web::SURFACE2)
-        .stroke(Stroke::new(1.0, web::LINE3))
+        .fill(web::surface2())
+        .stroke(Stroke::new(1.0, web::line3()))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 0))
         .show(ui, |ui| {
@@ -109,21 +109,23 @@ fn web_field(ui: &mut Ui, label: &str, value: &mut String, hint: &str, icon_name
             ui.set_height(44.0);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.add(icon(icon_name).size(18.0).color(web::FAINT));
+                ui.add(icon(icon_name).size(18.0).color(web::faint()));
                 let edit = egui::TextEdit::singleline(value)
                     .frame(egui::Frame::NONE)
                     .margin(Margin::symmetric(0, 0))
                     .vertical_align(Align::Center)
                     .password(password)
-                    .hint_text(RichText::new(hint).size(14.0).color(web::FAINT))
-                    .text_color(web::TEXT)
+                    .hint_text(RichText::new(hint).size(14.0).color(web::faint()))
+                    .text_color(web::text())
                     .font(FontId::proportional(14.0))
                     .desired_width(ui.available_width());
                 edit_resp = Some(ui.add(edit));
             });
         });
     let resp = edit_resp.unwrap_or_else(|| frame.response.clone());
-    if frame.response.interact(Sense::click()).clicked() && !resp.has_focus() {
+    // Non-focusable click target: a focusable frame interaction would take a
+    // Tab stop between the username and password fields.
+    if frame.response.interact(Sense::CLICK).clicked() && !resp.has_focus() {
         resp.request_focus();
     }
     resp
@@ -136,11 +138,11 @@ fn or_divider(ui: &mut Ui) {
         let text_w = 18.0;
         let line_w = ((ui.available_width() - text_w) / 2.0).max(0.0);
         let (r, _) = ui.allocate_exact_size(egui::vec2(line_w, 1.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::ZERO, web::LINE2);
-        ui.label(RichText::new("or").size(12.0).color(web::FAINT));
+        ui.painter().rect_filled(r, CornerRadius::ZERO, web::line2());
+        ui.label(RichText::new("or").size(12.0).color(web::faint()));
         let rest = ui.available_width().max(0.0);
         let (r, _) = ui.allocate_exact_size(egui::vec2(rest, 1.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::ZERO, web::LINE2);
+        ui.painter().rect_filled(r, CornerRadius::ZERO, web::line2());
     });
     ui.add_space(14.0);
 }
@@ -150,18 +152,18 @@ fn busy_line(ui: &mut Ui, text: Option<&str>) {
     ui.add(egui_material3::MaterialProgress::linear().indeterminate(true));
     if let Some(text) = text {
         ui.add_space(4.0);
-        ui.label(RichText::new(text).size(12.0).color(web::MUTED));
+        ui.label(RichText::new(text).size(12.0).color(web::muted()));
     }
 }
 
 fn server_caption(app: &App, ui: &mut Ui) {
     if let Some(info) = &app.connect.info {
         let name = if info.name.is_empty() { "Downtify" } else { &info.name };
-        ui.label(RichText::new(name).size(15.0).strong().color(web::TEXT));
+        ui.label(RichText::new(name).size(15.0).strong().color(web::text()));
         ui.label(
             RichText::new(format!("{} · {} at {}", info.product, info.version, app.connect.base_url))
                 .size(12.0)
-                .color(web::MUTED),
+                .color(web::muted()),
         );
         ui.add_space(16.0);
     }
@@ -197,7 +199,7 @@ fn address_step(app: &mut App, ui: &mut Ui) {
         ui.label(
             RichText::new("Plain http to a public address: the password and token travel unencrypted.")
                 .size(12.0)
-                .color(web::DANGER),
+                .color(web::danger()),
         );
     }
     if let Some(err) = app.connect.error.clone() {
@@ -301,6 +303,41 @@ fn sign_in_step(app: &mut App, ui: &mut Ui) {
             app.back_to_address();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_moves_from_username_to_password() {
+        let ctx = egui::Context::default();
+        let mut user = String::new();
+        let mut pass = String::new();
+        let mut run = |events: Vec<egui::Event>| -> (egui::Id, egui::Id, Option<egui::Id>) {
+            let input = egui::RawInput { events, ..Default::default() };
+            let mut ids = (egui::Id::NULL, egui::Id::NULL);
+            let mut out = ctx.run_ui(input, |ui| {
+                let u = web_field(ui, "Username", &mut user, "Username", "user", false);
+                let p = web_field(ui, "Password", &mut pass, "Password", "lock", true);
+                ids = (u.id, p.id);
+            });
+            out.textures_delta.clear();
+            (ids.0, ids.1, ctx.memory(|m| m.focused()))
+        };
+        let (user_id, pass_id, _) = run(vec![]);
+        assert_ne!(user_id, pass_id);
+        ctx.memory_mut(|m| m.request_focus(user_id));
+        run(vec![]);
+        let (_, _, focused) = run(vec![egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert_eq!(focused, Some(pass_id));
+    }
 }
 
 fn pair_step(app: &mut App, ui: &mut Ui) {

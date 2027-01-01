@@ -1,16 +1,80 @@
 //! Downtify's Material 3 Expressive theme, ported from `core/designsystem/theme`
 //! (Color.kt, Theme.kt, Shape.kt) onto the `egui-material3` theme system.
 
+use crate::model::AppFont;
 use eframe::egui::{self, Color32, Context};
 use egui_material3::tokens::{ColorRole, ColorScheme};
 use egui_material3::MaterialTheme;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 fn c(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-/// The web app's fonts: DM Sans for text, Sora for display headings.
-pub fn install_fonts(ctx: &Context) {
+static UI_FONT: AtomicU8 = AtomicU8::new(0);
+
+fn set_font(font: AppFont) {
+    UI_FONT.store(
+        match font {
+            AppFont::GoogleSansFlex => 0,
+            AppFont::Downtify => 1,
+            AppFont::System => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+fn ui_font() -> AppFont {
+    match UI_FONT.load(Ordering::Relaxed) {
+        1 => AppFont::Downtify,
+        2 => AppFont::System,
+        _ => AppFont::GoogleSansFlex,
+    }
+}
+
+/// Reads a system font file for the "System" option. Returns `None` when no
+/// known OS font is found, so the bundled face is used instead.
+fn read_system_font(kind: usize) -> Option<Vec<u8>> {
+    let names: &[&str] = match kind {
+        0 => &["segoeui.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "NotoSans-Regular.ttf"],
+        1 => &["segoeui.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "NotoSans-Medium.ttf"],
+        2 => &["seguisb.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "NotoSans-SemiBold.ttf"],
+        _ => &["segoeuib.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "NotoSans-Bold.ttf"],
+    };
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(windir) = std::env::var("WINDIR") {
+        dirs.push(std::path::PathBuf::from(windir).join("Fonts"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        dirs.push(std::path::PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
+    }
+    for dir in [
+        "/usr/share/fonts/truetype/dejavu",
+        "/usr/share/fonts/truetype/liberation",
+        "/usr/share/fonts/truetype/liberation2",
+        "/usr/share/fonts/noto",
+        "/usr/share/fonts/google-noto",
+        "/usr/share/fonts/truetype/noto",
+        "/Library/Fonts",
+        "/System/Library/Fonts",
+    ] {
+        dirs.push(std::path::PathBuf::from(dir));
+    }
+    for dir in dirs {
+        for name in names {
+            let p = dir.join(name);
+            if p.is_file() {
+                if let Ok(bytes) = std::fs::read(&p) {
+                    return Some(bytes);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Installs the bundled and system font families for the chosen app font.
+pub fn install_fonts(ctx: &Context, font: AppFont) {
     use egui::{FontData, FontFamily};
     use std::sync::Arc;
     // Start from the Material 3 font set so the icon font and symbol families stay.
@@ -23,17 +87,58 @@ pub fn install_fonts(ctx: &Context) {
     put("dm-semibold", include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"));
     put("sora-bold", include_bytes!("../assets/fonts/Sora-Bold.ttf"));
     put("sora-semibold", include_bytes!("../assets/fonts/Sora-SemiBold.ttf"));
+    put("gsf-regular", include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf"));
+    put("gsf-medium", include_bytes!("../assets/fonts/GoogleSansFlex-Medium.ttf"));
+    put("gsf-semibold", include_bytes!("../assets/fonts/GoogleSansFlex-SemiBold.ttf"));
+    put("gsf-bold", include_bytes!("../assets/fonts/GoogleSansFlex-Bold.ttf"));
     // Monochrome emoji fallback so playlist names like "Finance Bro House Music 📈💸💼"
     // do not show empty boxes in the custom DM Sans and Sora families.
     put("emoji", include_bytes!("../assets/fonts/NotoEmoji-Regular.ttf"));
-    for name in ["dm-regular", "dm-medium", "dm-semibold", "sora-bold", "sora-semibold"] {
+    // System font: use OS font files when present, else fall back to DM Sans.
+    for (index, name) in ["sys-regular", "sys-medium", "sys-semibold", "sys-bold"].into_iter().enumerate() {
+        let data = match read_system_font(index) {
+            Some(bytes) => Some(Arc::new(FontData::from_owned(bytes))),
+            None => {
+                let fallback = match index {
+                    1 => "dm-medium",
+                    2 | 3 => "dm-semibold",
+                    _ => "dm-regular",
+                };
+                fonts.font_data.get(fallback).cloned()
+            }
+        };
+        if let Some(data) = data {
+            fonts.font_data.insert(name.to_owned(), data);
+        }
+    }
+    let families = [
+        "dm-regular",
+        "dm-medium",
+        "dm-semibold",
+        "sora-bold",
+        "sora-semibold",
+        "gsf-regular",
+        "gsf-medium",
+        "gsf-semibold",
+        "gsf-bold",
+        "sys-regular",
+        "sys-medium",
+        "sys-semibold",
+        "sys-bold",
+    ];
+    for name in families {
         fonts
             .families
             .insert(FontFamily::Name(name.into()), vec![name.to_owned(), "emoji".to_owned()]);
     }
-    // Default text: DM Sans, then the egui fallbacks.
+    // Default text: the chosen font's regular face, then the egui fallbacks.
+    let body = match font {
+        AppFont::GoogleSansFlex => "gsf-regular",
+        AppFont::Downtify => "dm-regular",
+        AppFont::System => "sys-regular",
+    };
     let prop = fonts.families.entry(FontFamily::Proportional).or_default();
-    prop.insert(0, "dm-regular".to_owned());
+    prop.insert(0, body.to_owned());
     prop.push("emoji".to_owned());
     let mono = fonts.families.entry(FontFamily::Monospace).or_default();
     mono.push("emoji".to_owned());
@@ -45,24 +150,64 @@ pub fn family(name: &'static str) -> egui::FontFamily {
     egui::FontFamily::Name(name.into())
 }
 
-/// DM Sans Medium, used for buttons and labels.
+fn regular_family() -> &'static str {
+    match ui_font() {
+        AppFont::GoogleSansFlex => "gsf-regular",
+        AppFont::Downtify => "dm-regular",
+        AppFont::System => "sys-regular",
+    }
+}
+
+fn medium_family() -> &'static str {
+    match ui_font() {
+        AppFont::GoogleSansFlex => "gsf-medium",
+        AppFont::Downtify => "dm-medium",
+        AppFont::System => "sys-medium",
+    }
+}
+
+fn semibold_family() -> &'static str {
+    match ui_font() {
+        AppFont::GoogleSansFlex => "gsf-semibold",
+        AppFont::Downtify => "dm-semibold",
+        AppFont::System => "sys-semibold",
+    }
+}
+
+fn bold_family() -> &'static str {
+    match ui_font() {
+        AppFont::GoogleSansFlex => "gsf-bold",
+        AppFont::Downtify => "sora-bold",
+        AppFont::System => "sys-bold",
+    }
+}
+
+fn display_semibold_family() -> &'static str {
+    match ui_font() {
+        AppFont::GoogleSansFlex => "gsf-semibold",
+        AppFont::Downtify => "sora-semibold",
+        AppFont::System => "sys-semibold",
+    }
+}
+
+/// Medium weight, used for buttons and labels.
 pub fn medium(size: f32) -> egui::FontId {
-    egui::FontId::new(size, family("dm-medium"))
+    egui::FontId::new(size, family(medium_family()))
 }
 
-/// DM Sans SemiBold, used for active rows and titles.
+/// SemiBold weight, used for active rows and titles.
 pub fn semibold(size: f32) -> egui::FontId {
-    egui::FontId::new(size, family("dm-semibold"))
+    egui::FontId::new(size, family(semibold_family()))
 }
 
-/// Sora Bold, used for page headings and the brand.
+/// Bold display face, used for page headings and the brand.
 pub fn display(size: f32) -> egui::FontId {
-    egui::FontId::new(size, family("sora-bold"))
+    egui::FontId::new(size, family(bold_family()))
 }
 
-/// Sora SemiBold, used for section headings.
+/// SemiBold display face, used for section headings.
 pub fn display_semibold(size: f32) -> egui::FontId {
-    egui::FontId::new(size, family("sora-semibold"))
+    egui::FontId::new(size, family(display_semibold_family()))
 }
 
 /// Downtify's dark scheme — the default (`DowntifyDarkColors`).
@@ -180,8 +325,10 @@ fn light_colors() -> ColorScheme {
 }
 
 /// Installs Downtify's scheme into `egui-material3` and keeps raw egui widgets in step.
-pub fn apply(ctx: &Context, dark: bool, amoled: bool) {
-    install_fonts(ctx);
+pub fn apply(ctx: &Context, dark: bool, amoled: bool, font: AppFont) {
+    set_font(font);
+    web::set_amoled(amoled);
+    install_fonts(ctx, font);
     let colors = if dark { dark_colors(amoled) } else { light_colors() };
     let theme = MaterialTheme { colors: colors.clone(), is_dark: dark, ..MaterialTheme::baseline(dark) };
     let get = |role| colors.get(role);
@@ -214,11 +361,11 @@ pub fn apply(ctx: &Context, dark: bool, amoled: bool) {
     ctx.all_styles_mut(|style| {
         use egui::{FontId, TextStyle};
         style.text_styles = [
-            (TextStyle::Heading, FontId::new(28.0, family("sora-bold"))),
-            (TextStyle::Body, FontId::new(15.0, family("dm-regular"))),
-            (TextStyle::Button, FontId::new(14.0, family("dm-medium"))),
-            (TextStyle::Small, FontId::new(12.0, family("dm-regular"))),
-            (TextStyle::Monospace, FontId::new(13.0, family("dm-regular"))),
+            (TextStyle::Heading, FontId::new(28.0, family(bold_family()))),
+            (TextStyle::Body, FontId::new(15.0, family(regular_family()))),
+            (TextStyle::Button, FontId::new(14.0, family(medium_family()))),
+            (TextStyle::Small, FontId::new(12.0, family(regular_family()))),
+            (TextStyle::Monospace, FontId::new(13.0, family(regular_family()))),
         ]
         .into();
         style.spacing.item_spacing = egui::vec2(10.0, 8.0);
@@ -253,26 +400,83 @@ pub const ARTWORK_CORNER: u8 = 28;
 
 /// Colours from the web app's design tokens (`frontend/src/styles/tokens.css`).
 /// The desktop app uses these for the shell so it matches the web look.
+/// The palette follows the Pure black (OLED) switch when the dark theme is on.
 pub mod web {
     use eframe::egui::Color32;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    pub const BG: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0e);
-    pub const SIDE: Color32 = Color32::from_rgb(0x0f, 0x10, 0x12);
-    pub const SURFACE: Color32 = Color32::from_rgb(0x14, 0x15, 0x18);
-    pub const SURFACE2: Color32 = Color32::from_rgb(0x1a, 0x1b, 0x1f);
-    pub const RAISED: Color32 = Color32::from_rgb(0x25, 0x26, 0x2b);
-    pub const LINE: Color32 = Color32::from_rgb(0x1c, 0x1d, 0x21);
-    pub const LINE2: Color32 = Color32::from_rgb(0x1f, 0x20, 0x25);
-    pub const LINE3: Color32 = Color32::from_rgb(0x26, 0x27, 0x2c);
-    pub const TEXT: Color32 = Color32::from_rgb(0xec, 0xed, 0xef);
-    pub const TEXT2: Color32 = Color32::from_rgb(0xd3, 0xd5, 0xda);
-    pub const MUTED: Color32 = Color32::from_rgb(0x8b, 0x8f, 0x98);
-    pub const FAINT: Color32 = Color32::from_rgb(0x5d, 0x61, 0x6a);
-    pub const ACCENT: Color32 = Color32::from_rgb(0x1a, 0xd0, 0x5c);
-    pub const ACCENT_HI: Color32 = Color32::from_rgb(0x48, 0xdd, 0x87);
-    pub const ON_ACCENT: Color32 = Color32::from_rgb(0x04, 0x14, 0x0a);
-    pub const DANGER: Color32 = Color32::from_rgb(0xf2, 0x6d, 0x6d);
-    pub const INVERT: Color32 = Color32::from_rgb(0xec, 0xed, 0xef);
-    pub const ON_INVERT: Color32 = Color32::from_rgb(0x0b, 0x0c, 0x0e);
-    pub const GLASS: Color32 = Color32::from_rgba_premultiplied(19, 20, 23, 220);
+    static AMOLED: AtomicBool = AtomicBool::new(false);
+
+    pub fn set_amoled(on: bool) {
+        AMOLED.store(on, Ordering::Relaxed);
+    }
+
+    fn on() -> bool {
+        AMOLED.load(Ordering::Relaxed)
+    }
+
+    fn c(hex: u32) -> Color32 {
+        Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    }
+
+    fn pick(amoled: u32, normal: u32) -> Color32 {
+        if on() { c(amoled) } else { c(normal) }
+    }
+
+    pub fn bg() -> Color32 { pick(0x000000, 0x0b0c0e) }
+    pub fn side() -> Color32 { pick(0x000000, 0x0f1012) }
+    pub fn surface() -> Color32 { pick(0x070809, 0x141518) }
+    pub fn surface2() -> Color32 { pick(0x0d0e11, 0x1a1b1f) }
+    pub fn raised() -> Color32 { pick(0x1c1d21, 0x25262b) }
+    pub fn line() -> Color32 { pick(0x0f1012, 0x1c1d21) }
+    pub fn line2() -> Color32 { pick(0x121316, 0x1f2025) }
+    pub fn line3() -> Color32 { pick(0x1b1c20, 0x26272c) }
+    pub fn text() -> Color32 { c(0xecedef) }
+    pub fn text2() -> Color32 { c(0xd3d5da) }
+    pub fn muted() -> Color32 { c(0x8b8f98) }
+    pub fn faint() -> Color32 { c(0x5d616a) }
+    pub fn accent() -> Color32 { c(0x1ad05c) }
+    pub fn accent_hi() -> Color32 { c(0x48dd87) }
+    pub fn on_accent() -> Color32 { c(0x04140a) }
+    pub fn danger() -> Color32 { c(0xf26d6d) }
+    pub fn invert() -> Color32 { c(0xecedef) }
+    pub fn on_invert() -> Color32 { c(0x0b0c0e) }
+    pub fn glass() -> Color32 {
+        if on() {
+            Color32::from_rgba_premultiplied(0, 0, 0, 220)
+        } else {
+            Color32::from_rgba_premultiplied(19, 20, 23, 220)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amoled_switch_changes_shell_palette() {
+        web::set_amoled(false);
+        assert_eq!(web::bg(), Color32::from_rgb(0x0b, 0x0c, 0x0e));
+        web::set_amoled(true);
+        assert_eq!(web::bg(), Color32::from_rgb(0, 0, 0));
+        assert_eq!(web::side(), Color32::from_rgb(0, 0, 0));
+        assert_eq!(web::surface(), Color32::from_rgb(0x07, 0x08, 0x09));
+        assert_ne!(web::surface2(), web::bg());
+        web::set_amoled(false);
+        assert_eq!(web::bg(), Color32::from_rgb(0x0b, 0x0c, 0x0e));
+    }
+
+    #[test]
+    fn font_choice_changes_text_families() {
+        set_font(AppFont::Downtify);
+        assert_eq!(medium(14.0).family, family("dm-medium"));
+        assert_eq!(display(24.0).family, family("sora-bold"));
+        set_font(AppFont::GoogleSansFlex);
+        assert_eq!(medium(14.0).family, family("gsf-medium"));
+        assert_eq!(display(24.0).family, family("gsf-bold"));
+        set_font(AppFont::System);
+        assert_eq!(medium(14.0).family, family("sys-medium"));
+        set_font(AppFont::GoogleSansFlex);
+    }
 }

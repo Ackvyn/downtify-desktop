@@ -106,14 +106,32 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
+      - name: Download bundled audio tools
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force tools\bin | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "tools\bin\yt-dlp.exe"
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "tools\ffmpeg.zip"
+          Expand-Archive -Path "tools\ffmpeg.zip" -DestinationPath "tools\ffmpeg" -Force
+          $ffplay = Get-ChildItem -Path "tools\ffmpeg" -Recurse -Filter "ffplay.exe" | Select-Object -First 1
+          if (-not $ffplay) { throw "ffplay.exe was not found in the FFmpeg archive." }
+          foreach ($tool in @("ffmpeg.exe", "ffplay.exe", "ffprobe.exe")) {
+            $src = Join-Path $ffplay.DirectoryName $tool
+            if (-not (Test-Path $src)) { throw "$tool was not found in the FFmpeg archive." }
+            Copy-Item $src "tools\bin\$tool"
+          }
+          Get-ChildItem "tools\bin"
+
       - name: Package Windows zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           $stage = "dist\windows-stage"
-          New-Item -ItemType Directory -Force $stage | Out-Null
+          New-Item -ItemType Directory -Force "$stage\bin" | Out-Null
           Copy-Item "target\release\downtify-desktop.exe" "$stage\downtify-desktop.exe"
           Copy-Item "DESKTOP.md" "$stage\README.md"
+          Copy-Item "tools\bin\*" "$stage\bin\"
+          Copy-Item "packaging\icons\downtify.ico" "$stage\downtify.ico"
           $zip = "dist\downtify-desktop-$env:TAG-windows-x64.zip"
           Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
