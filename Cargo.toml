@@ -1,0 +1,29 @@
+[package]
+name = "downtify-desktop"
+version = "0.5.1-dev.1"
+edition = "2021"
+description = "Downtify desktop client — Rust port of Downtify (Ackvyn) for Android, with a Material Design 3 theme from egui-material3"
+license = "GPL-3.0"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }
+egui-material3 = { version = "0.37", features = ["glow", "x11", "wayland"] }
+ureq = { version = "3", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+directories = "6"
+arboard = "3.7"
+sha2 = "0.11"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+unicode-normalization = "0.1"
+unicode-general-category = "1"
+wry = "0.58.3"
+tao = "0.38.1"
+
+[profile.release]
+opt-level = 2
+
+# Keep dependencies fast in debug builds (gzip, JSON and TLS dominate sync time).
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Downtify
+Comment=Desktop client for your Downtify music server
+Exec=downtify-desktop %U
+Icon=downtify-desktop
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+StartupWMClass=Downtify
