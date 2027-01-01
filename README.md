@@ -34,8 +34,9 @@ TAG=v0.5.1-dev.1 bash scripts/package-appimage.sh
 ```
 
 Needs a desktop session (X11 or Wayland). Audio plays through `ffplay`
-(FFmpeg); without FFmpeg installed the app still runs and shows a notice in
-the navigation rail.
+(FFmpeg). The AppImage bundles `ffmpeg`, `ffplay` and `ffprobe` in
+`usr/bin`. Other builds look beside the app and on the PATH; without FFmpeg
+the app still runs and shows a notice in the navigation rail.
 
 ### Windows build
 

@@ -1,6 +1,6 @@
 [package]
 name = "downtify-desktop"
-version = "0.5.1-dev.2"
+version = "0.5.1-dev.3"
 edition = "2021"
 description = "Downtify desktop client — Rust port of Downtify (Ackvyn) for Android, with a Material Design 3 theme from egui-material3"
 license = "GPL-3.0"

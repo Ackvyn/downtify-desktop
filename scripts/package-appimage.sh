@@ -56,7 +56,22 @@ ensure_tool "linuxdeploy-plugin-gtk.sh" \
 APPIMAGETOOL="$(ensure_tool "appimagetool" \
   "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage")"
 
-export PATH="${TOOLS_DIR}:${PATH}"
+# Bundle static FFmpeg tools so audio, YouTube preload and downloads work on
+# systems that do not have ffplay or ffmpeg installed.
+FFMPEG_DIR="${TOOLS_DIR}/ffmpeg"
+FFMPEG_ARCHIVE="${TOOLS_DIR}/ffmpeg-linux64-gpl.tar.xz"
+FFMPEG_URL="${FFMPEG_URL:-https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz}"
+if [ ! -x "${FFMPEG_DIR}/bin/ffplay" ] || [ ! -x "${FFMPEG_DIR}/bin/ffmpeg" ]; then
+  mkdir -p "$FFMPEG_DIR"
+  if [ ! -f "$FFMPEG_ARCHIVE" ]; then
+    curl -fsSL -o "$FFMPEG_ARCHIVE" "$FFMPEG_URL"
+  fi
+  tar -xJf "$FFMPEG_ARCHIVE" -C "$FFMPEG_DIR" --strip-components=1
+fi
+cp "${FFMPEG_DIR}/bin/ffmpeg" "$APPDIR/usr/bin/ffmpeg"
+cp "${FFMPEG_DIR}/bin/ffplay" "$APPDIR/usr/bin/ffplay"
+cp "${FFMPEG_DIR}/bin/ffprobe" "$APPDIR/usr/bin/ffprobe"
+chmod +x "$APPDIR/usr/bin/ffmpeg" "$APPDIR/usr/bin/ffplay" "$APPDIR/usr/bin/ffprobe"
 export APPIMAGE_EXTRACT_AND_RUN=1
 export DEPLOY_GTK_VERSION=3
 export NO_STRIP="${NO_STRIP:-1}"

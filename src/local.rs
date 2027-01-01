@@ -187,6 +187,9 @@ fn find_tool(env_key: &str, name: &str) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            // Beside the executable (AppImage usr/bin and Windows bin/), then
+            // the assets and bin folders around it.
+            candidates.push(dir.join(&file_name));
             for rel in ["bin", "assets/bin", "../assets/bin"] {
                 candidates.push(dir.join(rel).join(&file_name));
             }
