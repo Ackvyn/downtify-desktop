@@ -1,6 +1,6 @@
 [package]
 name = "downtify-desktop"
-version = "0.5.1-dev.4"
+version = "0.5.1-dev.5"
 edition = "2021"
 description = "Downtify Desktop — a native desktop client for your self-hosted Downtify music server, with a Material Design 3 theme from egui-material3"
 license = "GPL-3.0"
@@ -28,7 +28,7 @@ raw-window-handle = "0.6.2"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Time"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Time", "Win32_System_SystemInformation"] }
 
 [profile.release]
 opt-level = 2

@@ -3,6 +3,10 @@
 
 pub mod remote;
 pub mod equalizer;
+#[cfg(unix)]
+mod output;
+#[cfg(not(unix))]
+#[path = "output_other.rs"]
 mod output;
 
 use crate::model::{ListenCounter, PlayQueue, PlaybackContext, Track};

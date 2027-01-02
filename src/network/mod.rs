@@ -1758,7 +1758,8 @@ pub fn utc_offset_minutes() -> i32 {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::SYSTEMTIME;
-        use windows_sys::Win32::System::Time::{GetSystemTime, SystemTimeToTzSpecificLocalTime};
+        use windows_sys::Win32::System::SystemInformation::GetSystemTime;
+        use windows_sys::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
         unsafe {
             let mut utc: SYSTEMTIME = std::mem::zeroed();
             let mut local: SYSTEMTIME = std::mem::zeroed();

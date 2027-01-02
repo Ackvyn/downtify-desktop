@@ -20,7 +20,7 @@ It runs on Linux (AppImage) and Windows (portable zip), and both release builds 
 
 ## Recent changes
 
-See [CHANGELOG-DESKTOP.md](CHANGELOG-DESKTOP.md) for desktop release notes. The current dev build is `v0.5.1-dev.4`.
+See [CHANGELOG-DESKTOP.md](CHANGELOG-DESKTOP.md) for desktop release notes. The current dev build is `v0.5.1-dev.5`.
 
 ### Desktop-specific features
 

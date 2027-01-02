@@ -1,5 +1,12 @@
 # Downtify Desktop release notes
 
+## v0.5.1-dev.5
+
+Dev build with all `v0.5.1-dev.4` changes plus Windows build fixes:
+
+- Fixed Windows compilation for the local time zone helper, media controls volume call and live audio output module.
+- Windows uses the bundled `ffplay` output path while Linux keeps the live PulseAudio/PipeWire output and equalizer.
+
 ## v0.5.1-dev.4
 
 Dev build with playback, artwork, update and library fixes:

@@ -63,10 +63,14 @@ impl MediaController {
         let Some(controls) = self.controls.as_mut() else {
             return;
         };
-        let vol = (player.volume.clamp(0.0, 1.0) * 100.0).round() as i32;
-        if self.last_volume != Some(vol) {
-            let _ = controls.set_volume(player.volume.clamp(0.0, 1.0) as f64);
-            self.last_volume = Some(vol);
+        // Only the Linux MPRIS backend exposes volume control.
+        #[cfg(target_os = "linux")]
+        {
+            let vol = (player.volume.clamp(0.0, 1.0) * 100.0).round() as i32;
+            if self.last_volume != Some(vol) {
+                let _ = controls.set_volume(player.volume.clamp(0.0, 1.0) as f64);
+                self.last_volume = Some(vol);
+            }
         }
         let Some(item) = player.current() else {
             if self.last_meta.take().is_some() {
