@@ -2,12 +2,15 @@
 //! Desktop audio output uses `ffplay` (bundled with FFmpeg) for HTTP streaming.
 
 pub mod remote;
+pub mod equalizer;
+mod output;
 
 use crate::model::{ListenCounter, PlayQueue, PlaybackContext, Track};
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepeatMode {
@@ -33,6 +36,14 @@ impl RepeatMode {
     }
 }
 
+/// Where a row sits in the play order, relative to the current song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueSlot {
+    Played,
+    Current,
+    Upcoming,
+}
+
 /// One queue row. `video_id` is set for a song streamed from the server's stream cache.
 #[derive(Clone, Debug)]
 pub struct QueueItem {
@@ -40,6 +51,8 @@ pub struct QueueItem {
     pub queued: bool,
     pub video_id: Option<String>,
     pub cover_url: Option<String>,
+    /// Playlist name when this row came from that playlist's suggestions.
+    pub suggestion_source: Option<String>,
 }
 
 impl QueueItem {
@@ -56,7 +69,7 @@ impl QueueItem {
         } else {
             None
         };
-        QueueItem { track, queued: false, video_id: video, cover_url: cover }
+        QueueItem { track, queued: false, video_id: video, cover_url: cover, suggestion_source: None }
     }
 }
 
@@ -140,6 +153,28 @@ impl Player {
             .skip(self.cursor + 1)
             .enumerate()
             .filter_map(|(_, &item)| self.items.get(item).map(|it| (item, it)))
+            .collect()
+    }
+
+    /// Every row in play order, including songs already played, with its
+    /// position relative to the current song.
+    pub fn queue_slots(&self) -> Vec<(usize, QueueSlot)> {
+        if !self.loaded {
+            return vec![];
+        }
+        self.order
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &item)| {
+                self.items.get(item).map(|_| {
+                    let slot = match pos.cmp(&self.cursor) {
+                        std::cmp::Ordering::Less => QueueSlot::Played,
+                        std::cmp::Ordering::Equal => QueueSlot::Current,
+                        std::cmp::Ordering::Greater => QueueSlot::Upcoming,
+                    };
+                    (item, slot)
+                })
+            })
             .collect()
     }
 
@@ -315,13 +350,20 @@ impl Player {
     }
 
     /// "Add to queue": plays right after the current song and anything queued before it.
+    /// Puts a song at the very end of the play order, for playlist suggestions.
+    pub fn append_to_queue(&mut self, track: Track) {
+        let new_index = self.items.len();
+        self.items.push(QueueItem { track, queued: true, video_id: None, cover_url: None, suggestion_source: None });
+        self.order.push(new_index);
+    }
+
     pub fn add_to_queue(&mut self, track: Track) -> Option<String> {
         let title = track.display_title();
         if self.items.iter().any(|it| it.track.id == track.id) && !self.loaded {
             // appended below anyway
         }
         let new_index = self.items.len();
-        self.items.push(QueueItem { track, queued: true, video_id: None, cover_url: None });
+        self.items.push(QueueItem { track, queued: true, video_id: None, cover_url: None, suggestion_source: None });
         if !self.loaded {
             self.order.push(new_index);
             self.cursor = self.order.len() - 1;
@@ -346,7 +388,7 @@ impl Player {
     pub fn play_next(&mut self, track: Track) -> Option<String> {
         let title = track.display_title();
         let new_index = self.items.len();
-        self.items.push(QueueItem { track, queued: true, video_id: None, cover_url: None });
+        self.items.push(QueueItem { track, queued: true, video_id: None, cover_url: None, suggestion_source: None });
         if !self.loaded {
             self.order.push(new_index);
             self.cursor = self.order.len().saturating_sub(1);
@@ -373,6 +415,58 @@ impl Player {
         self.audio_token = self.audio_token.wrapping_add(1);
     }
 
+    /// Removes every upcoming row that came from this playlist's suggestions.
+    /// Played rows and the current row stay in the queue.
+    pub fn remove_upcoming_suggestions(&mut self, source: &str) -> usize {
+        let current = self.current_index();
+        let upcoming: std::collections::HashSet<usize> = match current {
+            Some(cur) => {
+                let pos = self.order.iter().position(|&i| i == cur).unwrap_or(self.cursor);
+                self.order.iter().skip(pos + 1).copied().collect()
+            }
+            None => self.order.iter().copied().collect(),
+        };
+        let remove: std::collections::HashSet<usize> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(i, it)| {
+                upcoming.contains(i)
+                    && Some(*i) != current
+                    && it.suggestion_source.as_deref() == Some(source)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if remove.is_empty() {
+            return 0;
+        }
+        let mut old_to_new = vec![usize::MAX; self.items.len()];
+        let mut new_items = Vec::with_capacity(self.items.len() - remove.len());
+        for (i, it) in self.items.drain(..).enumerate() {
+            if !remove.contains(&i) {
+                old_to_new[i] = new_items.len();
+                new_items.push(it);
+            }
+        }
+        self.items = new_items;
+        self.order = self
+            .order
+            .iter()
+            .filter_map(|&i| {
+                let ni = *old_to_new.get(i)?;
+                (ni != usize::MAX).then_some(ni)
+            })
+            .collect();
+        if let Some(cur) = current {
+            if let Some(ni) = old_to_new.get(cur).copied().filter(|&v| v != usize::MAX) {
+                if let Some(pos) = self.order.iter().position(|&i| i == ni) {
+                    self.cursor = pos;
+                }
+            }
+        }
+        remove.len()
+    }
+
     /// Removes a queued row by item index.
     pub fn remove_from_queue(&mut self, item_index: usize) {
         if item_index >= self.items.len() || !self.items[item_index].queued {
@@ -397,10 +491,13 @@ impl Player {
 
     pub fn clear_queued(&mut self) {
         let current = self.current_index();
+        let played: std::collections::HashSet<usize> =
+            self.order.iter().take(self.cursor).copied().collect();
         let mut removed_before_current = 0usize;
         let mut keep = vec![true; self.items.len()];
         for (i, it) in self.items.iter().enumerate() {
-            if it.queued && Some(i) != current {
+            // Keep played songs in the history; only clear queued rows ahead.
+            if it.queued && Some(i) != current && !played.contains(&i) {
                 keep[i] = false;
             }
         }
@@ -525,39 +622,55 @@ fn spawn_clock_reader(stderr: ChildStderr, clock: Arc<AudioClock>) {
     });
 }
 
-/// Desktop audio output through `ffplay` (part of FFmpeg). Streams an HTTP URL with headers.
+/// Desktop audio output: FFmpeg decodes to PCM, Rust applies live volume and
+/// the equalizer, and the sound goes to PulseAudio/PipeWire. `ffplay` stays as
+/// a fallback when the live output is not available.
 pub struct AudioBackend {
     child: Option<Child>,
-    /// The yt-dlp process that feeds a streamed song into ffplay, when used.
+    /// The yt-dlp process that feeds a streamed song into the player, when used.
     feeder: Option<Child>,
+    /// The FFmpeg decoder in live PCM mode.
+    decoder: Option<Child>,
+    pcm_thread: Option<JoinHandle<()>>,
+    pcm_stop: Option<Arc<AtomicBool>>,
+    pcm_running: Option<Arc<AtomicBool>>,
+    using_pcm: bool,
     clock: Arc<AudioClock>,
     /// The ffplay program: a copy bundled beside the app or the one on PATH.
     ffplay: Option<PathBuf>,
+    ffmpeg: Option<PathBuf>,
+    fx: output::AudioFx,
     pub available: bool,
 }
 
 impl AudioBackend {
     pub fn new() -> Self {
         let ffplay = crate::local::find_ffplay();
-        let available = ffplay
-            .as_ref()
-            .map(|p| {
-                Command::new(p)
-                    .arg("-version")
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false)
-            })
-            .unwrap_or(false);
+        let ffmpeg = crate::local::find_ffmpeg();
+        let pulse = output::pulse_available();
+        let available = (ffmpeg.is_some() && pulse) || ffplay.is_some();
         AudioBackend {
             child: None,
             feeder: None,
+            decoder: None,
+            pcm_thread: None,
+            pcm_stop: None,
+            pcm_running: None,
+            using_pcm: false,
             clock: Arc::new(AudioClock::new()),
             ffplay,
+            ffmpeg,
+            fx: output::AudioFx::new(),
             available,
         }
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.fx.set_volume(volume);
+    }
+
+    pub fn set_equalizer(&self, eq: &crate::player::equalizer::EqualizerSettings) {
+        self.fx.set_equalizer(eq);
     }
 
     fn ffplay_command(&self) -> Result<Command, String> {
@@ -567,7 +680,21 @@ impl AudioBackend {
         }
     }
 
+    fn ffmpeg_command(&self) -> Result<Command, String> {
+        match &self.ffmpeg {
+            Some(path) => Ok(Command::new(path)),
+            None => Err("ffmpeg (FFmpeg) was not found. Install FFmpeg to hear audio.".into()),
+        }
+    }
+
     pub fn stop(&mut self) {
+        if let Some(stop) = self.pcm_stop.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+        if let Some(mut c) = self.decoder.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();
@@ -576,6 +703,11 @@ impl AudioBackend {
             let _ = f.kill();
             let _ = f.wait();
         }
+        if let Some(t) = self.pcm_thread.take() {
+            let _ = t.join();
+        }
+        self.pcm_running = None;
+        self.using_pcm = false;
         self.clock = Arc::new(AudioClock::new());
     }
 
@@ -590,9 +722,129 @@ impl AudioBackend {
     }
 
     pub fn is_running(&mut self) -> bool {
+        if self.using_pcm {
+            return self
+                .pcm_running
+                .as_ref()
+                .map(|r| r.load(Ordering::SeqCst))
+                .unwrap_or(false);
+        }
         match self.child.as_mut() {
             Some(c) => matches!(c.try_wait(), Ok(None)),
             None => false,
+        }
+    }
+
+    /// Starts FFmpeg with the shared PCM output options.
+    fn base_ffmpeg_args(cmd: &mut Command) {
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+    }
+
+    fn pcm_output_args(cmd: &mut Command) {
+        cmd.args(["-vn", "-f", "s16le", "-ac", "2", "-ar", "48000", "pipe:1"]);
+    }
+
+    fn spawn_decoder(&mut self, mut cmd: Command) -> Result<(), String> {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = cmd.spawn().map_err(|e| format!("Could not start ffmpeg: {e}"))?;
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("ffmpeg gave no audio stream.".into());
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let running = Arc::new(AtomicBool::new(false));
+        let thread = match output::spawn_playback(
+            stdout,
+            self.fx.clone(),
+            self.clock.clone(),
+            stop.clone(),
+            running.clone(),
+        ) {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        };
+        self.decoder = Some(child);
+        self.pcm_stop = Some(stop);
+        self.pcm_running = Some(running);
+        self.pcm_thread = Some(thread);
+        self.using_pcm = true;
+        Ok(())
+    }
+
+    fn play_pcm_url(
+        &mut self,
+        url: &str,
+        token: Option<&str>,
+        start_ms: i64,
+        user_agent: Option<&str>,
+        headers: Option<&str>,
+    ) -> Result<(), String> {
+        let mut cmd = self.ffmpeg_command()?;
+        Self::base_ffmpeg_args(&mut cmd);
+        if start_ms > 0 {
+            cmd.args(["-ss", &format!("{:.3}", start_ms as f64 / 1000.0)]);
+        }
+        if let Some(t) = token {
+            cmd.args(["-headers", &format!("Authorization: Bearer {t}\r\n")]);
+        } else {
+            if let Some(ua) = user_agent {
+                if !ua.is_empty() {
+                    cmd.args(["-user_agent", ua]);
+                }
+            }
+            if let Some(h) = headers {
+                if !h.is_empty() {
+                    cmd.args(["-headers", h]);
+                }
+            }
+        }
+        cmd.args(["-i", url]);
+        Self::pcm_output_args(&mut cmd);
+        cmd.stdin(Stdio::null());
+        self.spawn_decoder(cmd)
+    }
+
+    fn play_pcm_path(&mut self, path: &PathBuf, start_ms: i64) -> Result<(), String> {
+        let mut cmd = self.ffmpeg_command()?;
+        Self::base_ffmpeg_args(&mut cmd);
+        if start_ms > 0 {
+            cmd.args(["-ss", &format!("{:.3}", start_ms as f64 / 1000.0)]);
+        }
+        cmd.arg("-i").arg(path);
+        Self::pcm_output_args(&mut cmd);
+        cmd.stdin(Stdio::null());
+        self.spawn_decoder(cmd)
+    }
+
+    fn play_pcm_pipe(&mut self, video_id: &str, start_ms: i64) -> Result<(), String> {
+        let mut yt = crate::player::remote::pipe_command(video_id, start_ms)?;
+        yt.stdout(Stdio::piped());
+        let mut feeder = yt.spawn().map_err(|e| format!("Could not start the audio helper: {e}"))?;
+        let Some(stdout) = feeder.stdout.take() else {
+            let _ = feeder.kill();
+            let _ = feeder.wait();
+            return Err("The audio helper gave no stream.".into());
+        };
+        let mut cmd = self.ffmpeg_command()?;
+        Self::base_ffmpeg_args(&mut cmd);
+        cmd.args(["-i", "pipe:0"]);
+        Self::pcm_output_args(&mut cmd);
+        cmd.stdin(Stdio::from(stdout));
+        match self.spawn_decoder(cmd) {
+            Ok(()) => {
+                self.feeder = Some(feeder);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = feeder.kill();
+                let _ = feeder.wait();
+                Err(e)
+            }
         }
     }
 
@@ -608,9 +860,32 @@ impl AudioBackend {
         headers: Option<&str>,
     ) -> Result<(), String> {
         self.stop();
-        if !self.available {
-            return Err("ffplay (FFmpeg) was not found. Install FFmpeg to hear audio.".into());
+        self.fx.set_volume(volume);
+        let mut pcm_err = None;
+        if self.ffmpeg.is_some() && output::pulse_available() {
+            match self.play_pcm_url(url, token, start_ms, user_agent, headers) {
+                Ok(()) => return Ok(()),
+                Err(e) => pcm_err = Some(e),
+            }
         }
+        if self.ffplay.is_none() {
+            return Err(pcm_err.unwrap_or_else(|| {
+                "FFmpeg was not found. Install FFmpeg to hear audio.".into()
+            }));
+        }
+        self.play_ffplay(url, token, start_ms, volume, user_agent, headers)
+    }
+
+    fn play_ffplay(
+        &mut self,
+        url: &str,
+        token: Option<&str>,
+        start_ms: i64,
+        volume: f32,
+        user_agent: Option<&str>,
+        headers: Option<&str>,
+    ) -> Result<(), String> {
+        self.stop();
         self.clock = Arc::new(AudioClock::new());
         let mut cmd = self.ffplay_command()?;
         cmd.arg("-nodisp")
@@ -655,12 +930,32 @@ impl AudioBackend {
 
 impl AudioBackend {
     /// Plays a YouTube song on this computer. A prefetched file is used when
-    /// ready; otherwise yt-dlp streams the audio into ffplay through a pipe.
+    /// ready; otherwise yt-dlp streams the audio into the player through a pipe.
     pub fn play_remote(&mut self, video_id: &str, start_ms: i64, volume: f32) -> Result<(), String> {
         self.stop();
-        if !self.available {
-            return Err("ffplay (FFmpeg) was not found. Install FFmpeg to hear audio.".into());
+        self.fx.set_volume(volume);
+        let mut pcm_err = None;
+        if self.ffmpeg.is_some() && output::pulse_available() {
+            let result = if let Some(path) = crate::player::remote::cached_file(video_id) {
+                self.play_pcm_path(&path, start_ms)
+            } else {
+                self.play_pcm_pipe(video_id, start_ms)
+            };
+            match result {
+                Ok(()) => return Ok(()),
+                Err(e) => pcm_err = Some(e),
+            }
         }
+        if self.ffplay.is_none() {
+            return Err(pcm_err.unwrap_or_else(|| {
+                "FFmpeg was not found. Install FFmpeg to hear audio.".into()
+            }));
+        }
+        self.play_remote_ffplay(video_id, start_ms, volume)
+    }
+
+    fn play_remote_ffplay(&mut self, video_id: &str, start_ms: i64, volume: f32) -> Result<(), String> {
+        self.stop();
         let start_s = start_ms.max(0) as f64 / 1000.0;
         self.clock = Arc::new(AudioClock::new());
         if let Some(path) = crate::player::remote::cached_file(video_id) {

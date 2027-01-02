@@ -20,6 +20,46 @@ fn text<'a>(v: Option<&'a Value>, key: &str) -> &'a str {
     v.and_then(|x| x.get(key)).and_then(|x| x.as_str()).unwrap_or("")
 }
 
+/// Like `Ui::columns`, with an explicit gap between the columns.
+/// The parent's normal spacing stays in effect inside each column.
+fn columns_gap<R>(
+    ui: &mut Ui,
+    num_columns: usize,
+    gap: f32,
+    add_contents: impl FnOnce(&mut [Ui]) -> R,
+) -> R {
+    let total_gap = gap * (num_columns.saturating_sub(1)) as f32;
+    let column_width = ((ui.available_width() - total_gap) / num_columns.max(1) as f32).max(1.0);
+    let top_left = ui.cursor().min;
+    let mut columns: Vec<Ui> = (0..num_columns)
+        .map(|idx| {
+            let pos = top_left + egui::vec2(idx as f32 * (column_width + gap), 0.0);
+            let child_rect = egui::Rect::from_min_max(
+                pos,
+                egui::pos2(pos.x + column_width, ui.max_rect().right_bottom().y),
+            );
+            let mut col = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(child_rect)
+                    .layout(Layout::top_down_justified(Align::LEFT)),
+            );
+            col.set_width(column_width);
+            col
+        })
+        .collect();
+    let result = add_contents(&mut columns[..]);
+    let mut max_width = column_width;
+    let mut max_height = 0.0_f32;
+    for column in &columns {
+        max_width = max_width.max(column.min_rect().width());
+        max_height = column.min_size().y.max(max_height);
+    }
+    let total_required_width = total_gap + max_width * num_columns as f32;
+    let size = egui::vec2(ui.available_width().max(total_required_width), max_height);
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(top_left, size));
+    result
+}
+
 fn arr<'a>(v: Option<&'a Value>, key: &str) -> &'a [Value] {
     v.and_then(|x| x.get(key))
         .and_then(|x| x.as_array())
@@ -111,20 +151,24 @@ fn chip(ui: &mut Ui, label: &str, selected: bool) -> bool {
     resp.clicked()
 }
 
-fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) -> egui::InnerResponse<()> {
     egui::Frame::new()
         .fill(t::surface())
         .stroke(Stroke::new(1.0, t::line2()))
+        .shadow(t::shadow_cover())
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui);
-        });
+        })
 }
 
 fn paint_tile(ui: &mut Ui, rect: egui::Rect, label: &str, value: &str, hint: Option<&str>) {
     let p = ui.painter();
+    p.add(egui::Shape::Rect(
+        t::shadow_cover().as_shape(rect, egui::CornerRadius::same(14)),
+    ));
     p.rect_filled(rect, egui::CornerRadius::same(14), t::surface());
     p.rect_stroke(
         rect,
@@ -273,7 +317,8 @@ fn today_year_month() -> (i32, u32) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let z = secs.div_euclid(86_400) + 719_468;
+    let local_secs = secs + crate::network::utc_offset_minutes() as i64 * 60;
+    let z = local_secs.div_euclid(86_400) + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
@@ -346,20 +391,48 @@ fn songs_label(n: f64) -> String {
 }
 
 fn year_card(ui: &mut Ui, year: i32, width: f32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 86.0), Sense::click());
+    let tx = 76.0;
+    let text_w = (width - tx - 46.0).max(80.0);
+    let title_text = format!("Your {year} in music");
+    let title_galley = ui.painter().layout(
+        title_text,
+        crate::theme::display_semibold(16.0),
+        t::text(),
+        text_w,
+    );
+    let body_galley = ui.painter().layout(
+        "Your top artists, songs and genres, and how much you listened.".to_string(),
+        crate::theme::medium(13.0),
+        t::muted(),
+        text_w,
+    );
+    let text_h = title_galley.size().y + 2.0 + body_galley.size().y;
+    let height = (text_h + 32.0).max(86.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), Sense::click());
     let hovered = resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let p = ui.painter();
+    p.add(egui::Shape::Rect(
+        t::shadow_cover().as_shape(rect, egui::CornerRadius::same(16)),
+    ));
     p.rect_filled(rect, egui::CornerRadius::same(16), t::surface());
+    crate::ui::paint_card_glow(ui, rect, 16.0, false);
     p.rect_stroke(
         rect,
         egui::CornerRadius::same(16),
         Stroke::new(1.0, if hovered { t::line3() } else { t::line2() }),
         egui::StrokeKind::Inside,
     );
+    crate::app_mcp::element(ui, "card", &format!("Your {year} in music"), rect, true, false);
     let ic_center = egui::pos2(rect.left() + 40.0, rect.center().y);
+    p.add(egui::Shape::Rect(
+        t::shadow_accent_large().as_shape(
+            egui::Rect::from_center_size(ic_center, egui::vec2(44.0, 44.0)),
+            egui::CornerRadius::same(255),
+        ),
+    ));
     p.circle_filled(ic_center, 22.0, t::accent());
     crate::ui::icons::paint_icon(
         ui,
@@ -367,19 +440,12 @@ fn year_card(ui: &mut Ui, year: i32, width: f32) -> bool {
         "sparkle",
         t::on_accent(),
     );
-    let tx = rect.left() + 76.0;
-    p.text(
-        egui::pos2(tx, rect.center().y - 9.0),
-        egui::Align2::LEFT_CENTER,
-        format!("Your {year} in music"),
-        crate::theme::display_semibold(16.0),
-        t::text(),
-    );
-    p.text(
-        egui::pos2(tx, rect.center().y + 11.0),
-        egui::Align2::LEFT_CENTER,
-        "Your top artists, songs and genres, and how much you listened.",
-        crate::theme::medium(13.0),
+    let top = rect.center().y - text_h / 2.0;
+    let title_h = title_galley.size().y;
+    p.galley(egui::pos2(rect.left() + tx, top), title_galley, t::text());
+    p.galley(
+        egui::pos2(rect.left() + tx, top + title_h + 2.0),
+        body_galley,
         t::muted(),
     );
     crate::ui::icons::paint_icon(
@@ -592,7 +658,7 @@ fn month_chart(ui: &mut Ui, months: &[Value]) {
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
-    if app.stats.data.is_none() && !app.stats.loading && app.stats.error.is_none() {
+    if app.stats.data.is_none() && !app.stats.loading && !app.stats.cache_loading && app.stats.error.is_none() {
         let days = app.stats.days;
         app.load_stats(ui.ctx(), days, false);
     }
@@ -656,7 +722,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         ui.label(
                             RichText::new("Showing saved stats. Refresh when the server is back.")
                                 .size(12.5)
-                                .color(egui::Color32::from_rgb(0xE8, 0xB9, 0x5A)),
+                                .color(t::warning()),
                         );
                     });
                 ui.add_space(10.0);
@@ -665,7 +731,18 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let Some(data) = app.stats.data.clone() else {
                 if app.stats.loading {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Loading stats…").size(14.0).color(t::muted()));
+                    let w = ui.available_width();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        let cw = ((w - 42.0) / 4.0).max(120.0);
+                        for _ in 0..4 {
+                            crate::ui::skeleton_rect(ui, egui::vec2(cw, 86.0), 14);
+                        }
+                    });
+                    ui.add_space(14.0);
+                    crate::ui::skeleton_rect(ui, egui::vec2(w, 220.0), 14);
+                    ui.add_space(16.0);
+                    crate::ui::skeleton_track_rows(ui, 5);
                 } else if let Some(err) = &app.stats.error {
                     ui.add_space(8.0);
                     ui.label(RichText::new(format!("Could not load stats: {err}")).size(14.0).color(t::muted()));
@@ -722,6 +799,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     });
                     ui.add_space(12.0);
                 }
+                // One more 12 px step turns the last row gap into the web section gap of 24 px.
+                ui.add_space(12.0);
                 if let Some(year) = open_year {
                     app.push(Route::StatsYear(year));
                 }
@@ -761,6 +840,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 }
                 ui.add_space(gap);
             }
+            // The last tile row already added 12 px; add 12 more for the web 24 px section gap.
+            ui.add_space(12.0);
 
             card(ui, |ui| {
                 ui.label(
@@ -779,7 +860,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 ui.add_space(10.0);
                 activity_chart(ui, series);
             });
-            ui.add_space(14.0);
+            ui.add_space(24.0);
 
             // Top artists, top songs, top albums.
             let top_artists = arr(listening, "top_artists");
@@ -801,87 +882,70 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 .fold(0.0_f64, f64::max)
                 .max(1.0);
             let col_count = if w >= 1100.0 { 3 } else if w >= 720.0 { 2 } else { 1 };
-            if col_count > 1 {
-                ui.columns(col_count, |cols| {
-                    let panels: [(&str, &[Value], f64, usize); 3] = [
-                        ("Top artists", top_artists, max_artist_plays, 0),
-                        ("Top songs", top_tracks, max_track_plays, 1),
-                        ("Top albums", top_albums, max_album_plays, 2),
-                    ];
-                    for (idx, (title, rows, max, kind)) in panels.iter().enumerate() {
-                        let col = &mut cols[idx.min(cols.len() - 1)];
-                        card(col, |ui| {
-                            ui.label(
-                                RichText::new(*title)
-                                    .font(crate::theme::semibold(15.0))
-                                    .color(t::text()),
-                            );
-                            ui.add_space(10.0);
-                            if rows.is_empty() {
-                                ui.label(RichText::new("No plays in this period.").size(13.5).color(t::muted()));
-                            }
-                            for (i, row) in rows.iter().take(10).enumerate() {
-                                let plays = num(Some(row), "plays");
-                                let figure = format!("{} plays · {}", fmt_count(plays), fmt_time(num(Some(row), "seconds")));
-                                let name = match *kind {
-                                    0 => text(Some(row), "name").to_string(),
-                                    1 => text(Some(row), "title").to_string(),
-                                    _ => text(Some(row), "name").to_string(),
-                                };
-                                let detail = match *kind {
-                                    0 => String::new(),
-                                    1 => [text(Some(row), "artist"), text(Some(row), "album")]
-                                        .into_iter()
-                                        .filter(|s| !s.is_empty())
-                                        .collect::<Vec<_>>()
-                                        .join(" · "),
-                                    _ => text(Some(row), "artist").to_string(),
-                                };
-                                rank_row(ui, i + 1, &name, &detail, &figure, plays / max);
-                            }
-                        });
+            let panels: [(&str, &[Value], f64, usize); 3] = [
+                ("Top artists", top_artists, max_artist_plays, 0),
+                ("Top songs", top_tracks, max_track_plays, 1),
+                ("Top albums", top_albums, max_album_plays, 2),
+            ];
+            let top_card = |ui: &mut Ui, title: &str, rows: &[Value], max: f64, kind: usize| {
+                card(ui, |ui| {
+                    ui.label(
+                        RichText::new(title)
+                            .font(crate::theme::semibold(15.0))
+                            .color(t::text()),
+                    );
+                    ui.add_space(10.0);
+                    if rows.is_empty() {
+                        ui.label(RichText::new("No plays in this period.").size(13.5).color(t::muted()));
+                    }
+                    for (i, row) in rows.iter().take(10).enumerate() {
+                        let plays = num(Some(row), "plays");
+                        let figure = format!("{} plays · {}", fmt_count(plays), fmt_time(num(Some(row), "seconds")));
+                        let name = match kind {
+                            0 => text(Some(row), "name").to_string(),
+                            1 => text(Some(row), "title").to_string(),
+                            _ => text(Some(row), "name").to_string(),
+                        };
+                        let detail = match kind {
+                            0 => String::new(),
+                            1 => [text(Some(row), "artist"), text(Some(row), "album")]
+                                .into_iter()
+                                .filter(|s| !s.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                            _ => text(Some(row), "artist").to_string(),
+                        };
+                        rank_row(ui, i + 1, &name, &detail, &figure, plays / max);
                     }
                 });
-            } else {
-                for (title, rows, max, kind) in [
-                    ("Top artists", top_artists, max_artist_plays, 0usize),
-                    ("Top songs", top_tracks, max_track_plays, 1usize),
-                    ("Top albums", top_albums, max_album_plays, 2usize),
-                ] {
-                    card(ui, |ui| {
-                        ui.label(
-                            RichText::new(title)
-                                .font(crate::theme::semibold(15.0))
-                                .color(t::text()),
-                        );
-                        ui.add_space(10.0);
-                        if rows.is_empty() {
-                            ui.label(RichText::new("No plays in this period.").size(13.5).color(t::muted()));
-                        }
-                        for (i, row) in rows.iter().take(10).enumerate() {
-                            let plays = num(Some(row), "plays");
-                            let figure = format!("{} plays · {}", fmt_count(plays), fmt_time(num(Some(row), "seconds")));
-                            let name = match kind {
-                                0 => text(Some(row), "name").to_string(),
-                                1 => text(Some(row), "title").to_string(),
-                                _ => text(Some(row), "name").to_string(),
-                            };
-                            let detail = match kind {
-                                0 => String::new(),
-                                1 => [text(Some(row), "artist"), text(Some(row), "album")]
-                                    .into_iter()
-                                    .filter(|s| !s.is_empty())
-                                    .collect::<Vec<_>>()
-                                    .join(" · "),
-                                _ => text(Some(row), "artist").to_string(),
-                            };
-                            rank_row(ui, i + 1, &name, &detail, &figure, plays / max);
+            };
+            match col_count {
+                3 => {
+                    columns_gap(ui, 3, 24.0, |cols| {
+                        for (idx, (title, rows, max, kind)) in panels.iter().enumerate() {
+                            top_card(&mut cols[idx], title, rows, *max, *kind);
                         }
                     });
-                    ui.add_space(12.0);
+                }
+                2 => {
+                    columns_gap(ui, 2, 24.0, |cols| {
+                        top_card(&mut cols[0], panels[0].0, panels[0].1, panels[0].2, panels[0].3);
+                        top_card(&mut cols[1], panels[1].0, panels[1].1, panels[1].2, panels[1].3);
+                    });
+                    // The third card takes a full row while there are two columns.
+                    ui.add_space(24.0);
+                    top_card(ui, panels[2].0, panels[2].1, panels[2].2, panels[2].3);
+                }
+                _ => {
+                    for (idx, (title, rows, max, kind)) in panels.iter().enumerate() {
+                        top_card(ui, title, rows, *max, *kind);
+                        if idx < panels.len() - 1 {
+                            ui.add_space(24.0);
+                        }
+                    }
                 }
             }
-            ui.add_space(14.0);
+            ui.add_space(24.0);
 
             // Genres and download top artists.
             let genres = arr(listening, "genres");
@@ -986,7 +1050,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 }
             };
             if w >= 760.0 {
-                ui.columns(2, |cols| {
+                columns_gap(ui, 2, 24.0, |cols| {
                     card(&mut cols[0], draw_genres);
                     card(&mut cols[1], draw_downloads);
                 });
@@ -997,7 +1061,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
 
             if let Some(since) = data.get("tracked_since").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                ui.add_space(12.0);
+                ui.add_space(18.0);
                 let date = since.get(..10).unwrap_or(since);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -1076,7 +1140,7 @@ fn metric_shell(ui: &mut Ui, icon_name: &str, label: &str, add: impl FnOnce(&mut
 pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
     let ctx = ui.ctx().clone();
     if app.recap.year != Some(year)
-        || (app.recap.data.is_none() && !app.recap.loading && app.recap.error.is_none())
+        || (app.recap.data.is_none() && !app.recap.loading && !app.recap.cache_loading && app.recap.error.is_none())
     {
         app.load_year_stats(&ctx, year, false);
     }
@@ -1148,7 +1212,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                         ui.label(
                             RichText::new("Showing saved year recap. Refresh when the server is back.")
                                 .size(12.5)
-                                .color(egui::Color32::from_rgb(0xE8, 0xB9, 0x5A)),
+                                .color(t::warning()),
                         );
                     });
                 ui.add_space(10.0);
@@ -1157,7 +1221,15 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
             let Some(data) = data_opt else {
                 if app.recap.loading {
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Loading your year in music…").size(14.0).color(t::muted()));
+                    let w = ui.available_width();
+                    crate::ui::skeleton_rect(ui, egui::vec2(w, 260.0), 16);
+                    ui.add_space(16.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        for _ in 0..3 {
+                            crate::ui::skeleton_rect(ui, egui::vec2(((w - 32.0) / 3.0).max(120.0), 150.0), 14);
+                        }
+                    });
                 } else if let Some(err) = &app.recap.error {
                     ui.add_space(8.0);
                     ui.label(
@@ -1292,7 +1364,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                     );
                 }
             };
-            card(ui, |ui| {
+            let summary = card(ui, |ui| {
                 let avail = ui.available_width();
                 if avail >= 720.0 {
                     ui.horizontal(|ui| {
@@ -1317,7 +1389,15 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                     tiles_ui(ui);
                 }
             });
-            ui.add_space(16.0);
+            // Accent glow in the top-right corner, like the web recap hero.
+            crate::ui::paint_card_glow(ui, summary.response.rect, 14.0, true);
+            ui.painter().rect_stroke(
+                summary.response.rect,
+                egui::CornerRadius::same(14),
+                Stroke::new(1.0, t::line2()),
+                egui::StrokeKind::Inside,
+            );
+            ui.add_space(24.0);
 
             // Top artists, songs and albums.
             let w = ui.available_width();
@@ -1325,29 +1405,34 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
             let top_songs = arr(Some(&data), "top_songs");
             let top_albums = arr(Some(&data), "top_albums");
             if w >= 1060.0 {
-                ui.columns(3, |cols| {
+                columns_gap(ui, 3, 24.0, |cols| {
                     recap_list_card(app, &mut cols[0], "Top artists", top_artists, 0);
                     recap_list_card(app, &mut cols[1], "Top songs", top_songs, 1);
                     recap_list_card(app, &mut cols[2], "Top albums", top_albums, 2);
                 });
             } else if w >= 720.0 {
-                ui.columns(2, |cols| {
+                columns_gap(ui, 2, 24.0, |cols| {
                     recap_list_card(app, &mut cols[0], "Top artists", top_artists, 0);
                     recap_list_card(app, &mut cols[1], "Top songs", top_songs, 1);
                 });
-                ui.add_space(12.0);
+                ui.add_space(24.0);
                 recap_list_card(app, ui, "Top albums", top_albums, 2);
             } else {
-                for (title, rows, kind) in [
+                for (idx, (title, rows, kind)) in [
                     ("Top artists", top_artists, 0usize),
                     ("Top songs", top_songs, 1usize),
                     ("Top albums", top_albums, 2usize),
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     recap_list_card(app, ui, title, rows, kind);
-                    ui.add_space(12.0);
+                    if idx < 2 {
+                        ui.add_space(24.0);
+                    }
                 }
             }
-            ui.add_space(14.0);
+            ui.add_space(24.0);
 
             // Genres and month by month.
             let genres = arr(Some(&data), "genres");
@@ -1447,16 +1532,16 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                 month_chart(ui, months);
             };
             if w >= 760.0 {
-                ui.columns(2, |cols| {
+                columns_gap(ui, 2, 24.0, |cols| {
                     card(&mut cols[0], draw_genres);
                     card(&mut cols[1], draw_months);
                 });
             } else {
                 card(ui, draw_genres);
-                ui.add_space(12.0);
+                ui.add_space(24.0);
                 card(ui, draw_months);
             }
-            ui.add_space(16.0);
+            ui.add_space(24.0);
 
             // Busiest day, streak, first song and new artists.
             let busiest = data.get("busiest_day").filter(|v| !v.is_null());
@@ -1476,7 +1561,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
             kinds.push(3);
             let metric_cols = if w >= 1000.0 { 4 } else if w >= 600.0 { 2 } else { 1 };
             for chunk in kinds.chunks(metric_cols) {
-                ui.columns(metric_cols, |cols| {
+                columns_gap(ui, metric_cols, 16.0, |cols| {
                     for (j, kind) in chunk.iter().enumerate() {
                         let col = &mut cols[j];
                         match kind {
@@ -1650,7 +1735,7 @@ pub fn recap(app: &mut App, ui: &mut Ui, year: i32) {
                         }
                     }
                 });
-                ui.add_space(14.0);
+                ui.add_space(16.0);
             }
 
             ui.horizontal(|ui| {

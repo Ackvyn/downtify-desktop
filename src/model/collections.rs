@@ -10,6 +10,8 @@ pub struct Album {
     pub artist_id: String,
     pub year: String,
     pub tracks: Vec<Track>,
+    /// One track whose cover art is used for the whole album.
+    pub cover_id: Option<String>,
     /// Unix seconds: when the newest of its tracks was added.
     pub added: i64,
 }
@@ -23,7 +25,10 @@ impl Album {
     }
     /// A track whose cover stands for the album, or None when none has one.
     pub fn cover_track_id(&self) -> Option<String> {
-        self.tracks.iter().find(|t| t.has_cover).map(|t| t.id.clone())
+        self.cover_id
+            .clone()
+            .filter(|id| self.tracks.iter().any(|t| &t.id == id && t.has_cover))
+            .or_else(|| self.tracks.iter().find(|t| t.has_cover).map(|t| t.id.clone()))
     }
 }
 

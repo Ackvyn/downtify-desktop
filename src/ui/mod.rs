@@ -2,15 +2,18 @@
 
 pub mod charts;
 pub mod discover;
+pub mod artist_edit;
 pub mod connect;
 pub mod downloads;
 pub mod home;
 pub mod library;
 pub mod now_playing;
+pub mod palette;
 pub mod podcasts;
 pub mod recap_card;
 pub mod search;
 pub mod settings;
+pub mod shortcuts;
 pub mod stats;
 pub mod icons;
 pub mod icons_data;
@@ -29,6 +32,175 @@ use egui_material3::MaterialProgress;
 
 pub fn m3(ctx: &Context, role: ColorRole) -> Color32 {
     theme::color(ctx, role)
+}
+
+// The Downtify mark, flattened from the web `AppLogo.vue` SVG path
+// (viewBox 0 0 28 28). It is drawn as vector geometry so it stays sharp at
+// any size and follows the active accent colour.
+const LOGO_PATH: &[(f32, f32)] = &[
+    (9.50, 8.20), (10.40, 8.12), (11.30, 8.06), (12.20, 8.01),
+    (13.10, 7.98), (14.00, 7.97), (14.90, 7.98), (15.80, 8.01),
+    (16.70, 8.06), (17.60, 8.12), (18.50, 8.20), (18.50, 11.30),
+    (21.10, 11.30), (21.21, 11.31), (21.32, 11.33), (21.40, 11.37),
+    (21.48, 11.42), (21.54, 11.49), (21.58, 11.56), (21.61, 11.64),
+    (21.62, 11.72), (21.62, 11.81), (21.60, 11.90), (21.08, 13.37),
+    (20.44, 14.77), (19.71, 16.09), (18.92, 17.32), (18.10, 18.45),
+    (17.28, 19.47), (16.49, 20.38), (15.76, 21.16), (15.12, 21.80),
+    (14.60, 22.30), (14.47, 22.40), (14.32, 22.47), (14.16, 22.51),
+    (14.00, 22.53), (13.84, 22.51), (13.68, 22.47), (13.53, 22.40),
+    (13.40, 22.30), (12.88, 21.80), (12.24, 21.16), (11.51, 20.38),
+    (10.72, 19.47), (9.90, 18.45), (9.08, 17.32), (8.29, 16.09),
+    (7.56, 14.77), (6.92, 13.37), (6.40, 11.90), (6.38, 11.81),
+    (6.38, 11.72), (6.39, 11.64), (6.42, 11.56), (6.46, 11.49),
+    (6.52, 11.42), (6.60, 11.37), (6.68, 11.33), (6.79, 11.31),
+    (6.90, 11.30), (9.50, 11.30),
+];
+
+/// Draws the Downtify logo in `rect`, using the current accent colour.
+pub fn paint_logo(ui: &Ui, rect: egui::Rect) {
+    let accent = theme::web::accent();
+    let hole = theme::web::bg();
+    let size = rect.width().min(rect.height());
+    let radius = size / 2.0;
+    let p = ui.painter();
+    p.circle_filled(rect.center(), radius, accent);
+    let points: Vec<egui::Pos2> = LOGO_PATH
+        .iter()
+        .map(|(x, y)| rect.min + egui::vec2(x / 28.0 * size, y / 28.0 * size))
+        .collect();
+    let triangles = triangulate_logo(&points);
+    let mut mesh = egui::Mesh::default();
+    for point in &points {
+        mesh.colored_vertex(*point, hole);
+    }
+    for [a, b, c] in triangles {
+        mesh.add_triangle(a as u32, b as u32, c as u32);
+    }
+    p.add(egui::Shape::mesh(mesh));
+    // A thin edge stroke hides the polygon steps at small sizes.
+    let edge = (size / 56.0).clamp(0.4, 0.9);
+    p.add(egui::Shape::closed_line(points, egui::Stroke::new(edge, hole)));
+}
+
+fn logo_cross(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> f32 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn point_in_triangle(pt: egui::Pos2, a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, positive: bool) -> bool {
+    let c1 = logo_cross(a, b, pt);
+    let c2 = logo_cross(b, c, pt);
+    let c3 = logo_cross(c, a, pt);
+    if positive {
+        c1 >= -1e-4 && c2 >= -1e-4 && c3 >= -1e-4
+    } else {
+        c1 <= 1e-4 && c2 <= 1e-4 && c3 <= 1e-4
+    }
+}
+
+/// Ear-clipping triangulation for the simple concave logo outline.
+fn triangulate_logo(points: &[egui::Pos2]) -> Vec<[usize; 3]> {
+    let mut out = Vec::new();
+    let n = points.len();
+    if n < 3 {
+        return out;
+    }
+    let area: f32 = (0..n)
+        .map(|i| {
+            let a = points[i];
+            let b = points[(i + 1) % n];
+            a.x * b.y - b.x * a.y
+        })
+        .sum();
+    let positive = area > 0.0;
+    let mut idx: Vec<usize> = (0..n).collect();
+    let mut guard = 0;
+    while idx.len() > 3 && guard < 512 {
+        guard += 1;
+        let len = idx.len();
+        let mut clipped = false;
+        for i in 0..len {
+            let i0 = idx[(i + len - 1) % len];
+            let i1 = idx[i];
+            let i2 = idx[(i + 1) % len];
+            let (a, b, c) = (points[i0], points[i1], points[i2]);
+            let convex = if positive { logo_cross(a, b, c) > 1e-5 } else { logo_cross(a, b, c) < -1e-5 };
+            if !convex {
+                continue;
+            }
+            let blocked = idx.iter().any(|&j| {
+                j != i0 && j != i1 && j != i2 && point_in_triangle(points[j], a, b, c, positive)
+            });
+            if !blocked {
+                out.push([i0, i1, i2]);
+                idx.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    out
+}
+
+/// Paints the web-style radial accent glow in a card: strongest in the top
+/// left or top right corner, fading to transparent. Corner masks keep the
+/// rounded card corners free of the tint.
+pub fn paint_card_glow(ui: &Ui, rect: egui::Rect, radius: f32, top_right: bool) {
+    let accent = theme::web::accent();
+    let (cx, cy) = if top_right {
+        (rect.right(), rect.top())
+    } else {
+        (rect.left(), rect.top())
+    };
+    let rx = (rect.width() * 1.2).max(1.0);
+    let ry = (rect.height() * if top_right { 1.2 } else { 1.4 }).max(1.0);
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let cols = 14usize;
+    let rows = 20usize;
+    let mut mesh = egui::Mesh::default();
+    for iy in 0..=rows {
+        let y = rect.top() + rect.height() * iy as f32 / rows as f32;
+        // Keep the mesh inside the rounded card shape so the corner shadows
+        // stay round and are not cut off by a square mask.
+        let edge = (y - rect.top()).min(rect.bottom() - y);
+        let inset = if r > 0.5 && edge < r {
+            let dy = r - edge;
+            r - (r * r - dy * dy).max(0.0).sqrt()
+        } else {
+            0.0
+        };
+        let x0 = rect.left() + inset;
+        let x1 = rect.right() - inset;
+        for ix in 0..=cols {
+            let x = x0 + (x1 - x0) * ix as f32 / cols as f32;
+            let dx = (x - cx) / rx;
+            let dy = (y - cy) / ry;
+            let d = (dx * dx + dy * dy).sqrt();
+            let t = (1.0 - d / 0.7).clamp(0.0, 1.0);
+            let alpha = (255.0 * 0.26 * t).round() as u8;
+            mesh.colored_vertex(
+                egui::pos2(x, y),
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), alpha),
+            );
+        }
+    }
+    let stride = (cols + 1) as u32;
+    for iy in 0..rows as u32 {
+        for ix in 0..cols as u32 {
+            let a = iy * stride + ix;
+            let b = a + 1;
+            let c = a + stride;
+            let d = c + 1;
+            mesh.add_triangle(a, b, d);
+            mesh.add_triangle(a, d, c);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 /// Height of one virtualised song row (48 px cover + margins + row gap).
@@ -60,17 +232,239 @@ fn fit_text_width(ui: &Ui, text: &str, font: &egui::FontId, max_w: f32) -> Strin
     }
 }
 
+/// Cover key for an artist photo/banner URL from the server. Server files
+/// get the server base URL and their version query; external URLs stay as is.
+pub fn artist_asset_key(base_url: Option<&str>, path: &str, version: Option<i64>) -> Option<String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return None;
+    }
+    if path.starts_with("http://") || path.starts_with("https://") {
+        return Some(format!("url:{path}"));
+    }
+    let base = base_url?.trim_end_matches('/');
+    let encoded = path
+        .trim_start_matches('/')
+        .split('/')
+        .map(crate::model::encode_component)
+        .collect::<Vec<_>>()
+        .join("/");
+    let mut url = format!("{base}/{encoded}");
+    if let Some(v) = version {
+        url.push_str(&format!("?v={v}"));
+    }
+    Some(format!("authurl:{url}"))
+}
+
+/// Center-crop a texture to fill a rectangle with any aspect ratio.
+fn fill_uv(tex_size: egui::Vec2, target: egui::Vec2) -> egui::Rect {
+    if tex_size.x <= 0.0 || tex_size.y <= 0.0 || target.x <= 0.0 || target.y <= 0.0 {
+        return egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    }
+    let tex_aspect = tex_size.x / tex_size.y;
+    let target_aspect = target.x / target.y;
+    let (w, h) = if tex_aspect > target_aspect {
+        ((target_aspect / tex_aspect).clamp(0.0, 1.0), 1.0)
+    } else {
+        (1.0, (tex_aspect / target_aspect).clamp(0.0, 1.0))
+    };
+    egui::Rect::from_min_size(egui::pos2((1.0 - w) * 0.5, (1.0 - h) * 0.5), egui::vec2(w, h))
+}
+
+/// A rounded image that fills a rectangle (for artist banners).
+pub fn cover_rect(app: &mut App, ui: &mut Ui, key: Option<&str>, size: egui::Vec2, corner: u8) -> egui::Rect {
+    let ctx = ui.ctx().clone();
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    if let Some(k) = key {
+        let sized = sized_cover_key(k, size.x.max(size.y));
+        app.ensure_cover(&ctx, &sized, size.x.max(size.y));
+        if let Some(tex) = app.cover_texture(&sized).cloned() {
+            let uv = fill_uv(tex.size_vec2(), size);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
+            );
+            child.add(
+                egui::Image::new(egui::load::SizedTexture::new(tex.id(), rect.size()))
+                    .uv(uv)
+                    .corner_radius(corner),
+            );
+            return rect;
+        }
+    }
+    ui.painter().rect_filled(rect, CornerRadius::same(corner), m3(ui.ctx(), ColorRole::PrimaryContainer));
+    rect
+}
+
+/// Paints a cover image that fills an existing rectangle, with optional
+/// vertical focus (0.0 = top, 0.5 = center, 1.0 = bottom) and rounded corners.
+pub fn paint_cover_fill(
+    app: &mut App,
+    ui: &mut Ui,
+    key: &str,
+    rect: egui::Rect,
+    corner: u8,
+    focus_y: f32,
+) {
+    let ctx = ui.ctx().clone();
+    let size = rect.size();
+    let sized = sized_cover_key(key, size.x.max(size.y));
+    app.ensure_cover(&ctx, &sized, size.x.max(size.y));
+    let Some(tex) = app.cover_texture(&sized).cloned() else {
+        return;
+    };
+    let mut uv = fill_uv(tex.size_vec2(), size);
+    let spare = (1.0 - uv.height()).max(0.0);
+    let top = spare * focus_y.clamp(0.0, 1.0);
+    uv = egui::Rect::from_min_size(egui::pos2(uv.left(), top), uv.size());
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
+    );
+    child.add(
+        egui::Image::new(egui::load::SizedTexture::new(tex.id(), rect.size()))
+            .uv(uv)
+            .corner_radius(corner),
+    );
+}
+
+/// Paints a loading skeleton on a rectangle. The pulse uses the same rounded
+/// shape as the content, so no sheen band can spill past circles or cards.
+pub fn paint_skeleton(ui: &Ui, rect: egui::Rect, corner: u8) {
+    let ctx = ui.ctx();
+    let t = ctx.input(|i| i.time) as f32;
+    let phase = (t % 1.6) / 1.6;
+    let wave = (-(phase * std::f32::consts::TAU).cos() * 0.5 + 0.5).clamp(0.0, 1.0);
+    let base = theme::web::surface2();
+    let c = theme::web::text();
+    let mix = 0.035 + wave * 0.065;
+    let color = Color32::from_rgb(
+        (base.r() as f32 + (c.r() as f32 - base.r() as f32) * mix).round() as u8,
+        (base.g() as f32 + (c.g() as f32 - base.g() as f32) * mix).round() as u8,
+        (base.b() as f32 + (c.b() as f32 - base.b() as f32) * mix).round() as u8,
+    );
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(corner), color);
+    ctx.request_repaint_after(std::time::Duration::from_millis(33));
+}
+
+/// Allocates a skeleton block of `size`.
+pub fn skeleton_rect(ui: &mut Ui, size: egui::Vec2, corner: u8) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    paint_skeleton(ui, rect, corner);
+    rect
+}
+
+/// Placeholder rows that match the shape of a song table while it loads.
+pub fn skeleton_track_rows(ui: &mut Ui, count: usize) {
+    let width = ui.available_width();
+    for _ in 0..count {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 64.0), Sense::hover());
+        let left = rect.left();
+        let num = egui::Rect::from_min_size(
+            egui::pos2(left + 24.0, rect.center().y - 6.0),
+            egui::vec2(16.0, 12.0),
+        );
+        paint_skeleton(ui, num, 4);
+        let cover = egui::Rect::from_min_size(
+            egui::pos2(left + 54.0, rect.center().y - 20.0),
+            egui::vec2(40.0, 40.0),
+        );
+        paint_skeleton(ui, cover, 6);
+        let title_w = (rect.width() * 0.34).clamp(120.0, 360.0);
+        let t1 = egui::Rect::from_min_size(
+            egui::pos2(left + 106.0, rect.center().y - 15.0),
+            egui::vec2(title_w, 13.0),
+        );
+        paint_skeleton(ui, t1, 4);
+        let sub_w = (rect.width() * 0.22).clamp(80.0, 240.0);
+        let t2 = egui::Rect::from_min_size(
+            egui::pos2(left + 106.0, rect.center().y + 4.0),
+            egui::vec2(sub_w, 11.0),
+        );
+        paint_skeleton(ui, t2, 4);
+        let time = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 150.0, rect.center().y - 5.5),
+            egui::vec2(32.0, 11.0),
+        );
+        paint_skeleton(ui, time, 4);
+        let download = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 104.0, rect.center().y - 8.0),
+            egui::vec2(16.0, 16.0),
+        );
+        paint_skeleton(ui, download, 4);
+        let dot = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 52.0, rect.center().y - 8.0),
+            egui::vec2(16.0, 16.0),
+        );
+        paint_skeleton(ui, dot, 255);
+    }
+}
+
+/// Placeholder media cards in a responsive grid (covers, albums, shows, artists).
+pub fn skeleton_card_grid(ui: &mut Ui, count: usize, min_width: f32, cover_height: f32, round: bool, label_lines: usize) {
+    let avail = ui.available_width().max(1.0);
+    let gap = 20.0f32;
+    let cols = (((avail + gap) / (min_width + gap)).floor() as usize).max(1);
+    let w = ((avail - gap * (cols.saturating_sub(1)) as f32) / cols as f32).max(40.0);
+    let ch = if (cover_height - min_width).abs() < 0.5 { w } else { cover_height };
+    let rows = (count + cols - 1) / cols;
+    for row in 0..rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for col in 0..cols {
+                if row * cols + col >= count {
+                    break;
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    skeleton_rect(ui, egui::vec2(w, ch), if round { 255 } else { 12 });
+                    ui.add_space(8.0);
+                    for line in 0..label_lines.max(1) {
+                        let lw = if line == 0 { w * 0.64 } else { w * 0.42 };
+                        let lh = if line == 0 { 13.0 } else { 11.0 };
+                        if round {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, lh),
+                                Layout::centered_and_justified(egui::Direction::TopDown),
+                                |ui| {
+                                    skeleton_rect(ui, egui::vec2(lw, lh), 4);
+                                },
+                            );
+                        } else {
+                            skeleton_rect(ui, egui::vec2(lw, lh), 4);
+                        }
+                        if line + 1 < label_lines {
+                            ui.add_space(5.0);
+                        }
+                    }
+                });
+            }
+        });
+        if row + 1 < rows {
+            ui.add_space(28.0);
+        }
+    }
+}
+
 /// A rounded cover image, or a tonal placeholder with a Material Symbol.
-pub fn cover_image(app: &mut App, ui: &mut Ui, key: Option<&str>, size: f32, corner: u8) {
-    cover_image_icon(app, ui, key, size, corner, "music_note");
+pub fn cover_image(app: &mut App, ui: &mut Ui, key: Option<&str>, size: f32, corner: u8) -> egui::Rect {
+    cover_image_icon(app, ui, key, size, corner, "music_note")
 }
 
 /// Like [`cover_image`], with a chosen placeholder symbol (for example `person` for artists).
 /// The cover or placeholder always takes exactly `size` by `size`, so the gap
 /// before the text stays the same while art is loading or missing.
-pub fn cover_image_icon(app: &mut App, ui: &mut Ui, key: Option<&str>, size: f32, corner: u8, placeholder: &str) {
+pub fn cover_image_icon(app: &mut App, ui: &mut Ui, key: Option<&str>, size: f32, corner: u8, placeholder: &str) -> egui::Rect {
     let ctx = ui.ctx().clone();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    if size >= 80.0 {
+        ui.painter().add(egui::Shape::Rect(
+            crate::theme::web::shadow_cover().as_shape(rect, CornerRadius::same(corner)),
+        ));
+    }
     if key == Some("liked") {
         let tex = liked_cover_texture(app, &ctx);
         draw_square_cover(ui, rect, &tex, corner);
@@ -86,13 +480,13 @@ pub fn cover_image_icon(app: &mut App, ui: &mut Ui, key: Option<&str>, size: f32
                 .size(glyph)
                 .color(Color32::from_rgba_unmultiplied(255, 255, 255, 230)),
         );
-        return;
+        return rect;
     }
     if let Some(mosaic) = key.and_then(|k| k.strip_prefix("mosaic:")) {
         let parts: Vec<&str> = mosaic.split('|').filter(|p| !p.is_empty()).take(4).collect();
         if !parts.is_empty() {
             draw_cover_mosaic(app, ui, &ctx, rect, &parts, size, corner);
-            return;
+            return rect;
         }
     }
     let texture = key.and_then(|k| {
@@ -102,7 +496,7 @@ pub fn cover_image_icon(app: &mut App, ui: &mut Ui, key: Option<&str>, size: f32
     });
     if let Some(tex) = texture {
         draw_square_cover(ui, rect, &tex, corner);
-        return;
+        return rect;
     }
     let bg = m3(ui.ctx(), ColorRole::PrimaryContainer);
     let fg = m3(ui.ctx(), ColorRole::OnPrimaryContainer);
@@ -115,6 +509,7 @@ pub fn cover_image_icon(app: &mut App, ui: &mut Ui, key: Option<&str>, size: f32
             .layout(Layout::centered_and_justified(egui::Direction::TopDown)),
     );
     child.add(icon(placeholder).size(glyph).color(fg));
+    rect
 }
 
 /// The web app's liked songs cover: a purple-to-blue diagonal gradient.
@@ -152,6 +547,11 @@ fn square_uv(tex_size: egui::Vec2) -> egui::Rect {
 }
 
 fn draw_cover_tile(ui: &mut Ui, rect: egui::Rect, tex: Option<&egui::TextureHandle>, corner: u8) {
+    if rect.width() >= 80.0 {
+        ui.painter().add(egui::Shape::Rect(
+            crate::theme::web::shadow_cover().as_shape(rect, CornerRadius::same(corner)),
+        ));
+    }
     if let Some(tex) = tex {
         let uv = square_uv(tex.size_vec2());
         let mut child = ui.new_child(
@@ -171,6 +571,11 @@ fn draw_cover_tile(ui: &mut Ui, rect: egui::Rect, tex: Option<&egui::TextureHand
 }
 
 fn draw_square_cover(ui: &mut Ui, rect: egui::Rect, tex: &egui::TextureHandle, corner: u8) {
+    if rect.width() >= 80.0 {
+        ui.painter().add(egui::Shape::Rect(
+            crate::theme::web::shadow_cover().as_shape(rect, CornerRadius::same(corner)),
+        ));
+    }
     let uv = square_uv(tex.size_vec2());
     let mut child = ui.new_child(
         egui::UiBuilder::new()
@@ -240,7 +645,7 @@ pub fn track_cover_key(track: &Track) -> Option<String> {
 /// Cover textures are cached per size bucket: 150 px for small rows, 300 px for cards,
 /// and the original full-size picture for large views (playlist hero, Now Playing).
 pub fn sized_cover_key(key: &str, size: f32) -> String {
-    if key.starts_with("url:") || key.starts_with("mosaic:") {
+    if key.starts_with("url:") || key.starts_with("authurl:") || key.starts_with("mosaic:") {
         return key.to_string();
     }
     let bucket = if size <= 64.0 {
@@ -285,7 +690,7 @@ fn track_menu_ui(ui: &mut Ui, track: &Track, liked: bool, action: &mut Option<Tr
         *action = Some(TrackMenuAction::AddToQueue);
         ui.close();
     }
-    if !track.id.starts_with("local:") && item(ui, "Download to this computer", "download") {
+    if !track.id.starts_with("local:") && item(ui, "Download locally", "download") {
         *action = Some(TrackMenuAction::DownloadLocal);
         ui.close();
     }
@@ -298,7 +703,7 @@ fn track_menu_ui(ui: &mut Ui, track: &Track, liked: bool, action: &mut Option<Tr
         *action = Some(TrackMenuAction::GoToAlbum);
         ui.close();
     }
-    if !track.artist_id.is_empty() && item(ui, "Go to artist", "person") {
+    if !track.display_artist().trim().is_empty() && item(ui, "Go to artist", "person") {
         *action = Some(TrackMenuAction::GoToArtist);
         ui.close();
     }
@@ -340,6 +745,8 @@ pub fn track_row(
     let searchable = unavailable && !local_only && !track.id.starts_with("local:");
     let mut action: Option<TrackMenuAction> = None;
     let mut row_clicked = false;
+    let want_album_column = show_album && app.store.settings.show_album_column;
+    let want_format_column = app.store.settings.show_format_column;
 
     egui::Frame::new()
         .fill(Color32::TRANSPARENT)
@@ -347,7 +754,12 @@ pub fn track_row(
         .inner_margin(Margin::symmetric(14, 0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let row_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 56.0));
+            let content_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 56.0));
+            let row_rect = egui::Rect::from_min_size(
+                egui::pos2(content_rect.left() - 14.0, content_rect.top()),
+                egui::vec2(content_rect.width() + 28.0, 56.0),
+            );
+            let cols = track_columns(content_rect.width(), compact, want_album_column, want_format_column);
             let row_resp = ui.interact(row_rect, ui.id().with(("track-row", &track.id)), Sense::click());
             if current || row_resp.hovered() {
                 ui.painter().rect_filled(row_rect, CornerRadius::same(10), theme::web::surface());
@@ -360,9 +772,9 @@ pub fn track_row(
             }
             row_resp.context_menu(|ui| track_menu_ui(ui, track, liked, &mut action));
             ui.scope_builder(
-                egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(row_rect.min, egui::vec2(row_rect.width(), 56.0))),
+                egui::UiBuilder::new().max_rect(content_rect),
                 |ui| {
-                    ui.set_width(row_rect.width());
+                    ui.set_width(content_rect.width());
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         if !compact {
@@ -378,34 +790,33 @@ pub fn track_row(
                                         if row_resp.hovered() {
                                             ui.add(icon("search").size(15.0).color(theme::web::text2()));
                                         } else {
-                                            ui.label(
-                                                RichText::new((index + 1).to_string())
-                                                    .size(12.5)
-                                                    .color(theme::web::faint()),
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new((index + 1).to_string())
+                                                        .size(12.5)
+                                                        .color(theme::web::faint()),
+                                                )
+                                                .selectable(false),
                                             );
                                         }
                                     } else if row_resp.hovered() {
                                         ui.add(icon("play_arrow").size(15.0).color(theme::web::text2()));
                                     } else {
-                                        ui.label(
-                                            RichText::new((index + 1).to_string())
-                                                .size(12.5)
-                                                .color(theme::web::faint()),
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new((index + 1).to_string())
+                                                    .size(12.5)
+                                                    .color(theme::web::faint()),
+                                            )
+                                            .selectable(false),
                                         );
                                     }
                                 },
                             );
                         }
-                        let key = track_cover_key(track);
+                        let key = app.cover_key_for_track(track);
                         cover_image(app, ui, key.as_deref(), 40.0, 6);
-                        let right_w = if compact {
-                            76.0
-                        } else if show_server_download {
-                            170.0
-                        } else {
-                            132.0
-                        };
-                        let text_w = (ui.available_width() - right_w).max(60.0);
+                        let text_w = cols.title.max(60.0);
                         ui.allocate_ui_with_layout(
                             egui::vec2(text_w, 56.0),
                             Layout::top_down(Align::LEFT),
@@ -425,16 +836,12 @@ pub fn track_row(
                                         .truncate()
                                         .selectable(false),
                                 );
-                                let sub = if show_album && !track.album.is_empty() {
-                                    format!("{} · {}", track.display_artist(), track.album)
-                                } else {
-                                    track.display_artist()
-                                };
+                                let sub = track.display_artist();
                                 // Loading, offline rows and local-only songs get a badge.
                                 let accent_fg = theme::web::accent_hi();
-                                let accent_bg = Color32::from_rgba_unmultiplied(0x1a, 0xd0, 0x5c, 28);
-                                let warn_fg = Color32::from_rgb(0xf2, 0xb8, 0x5c);
-                                let warn_bg = Color32::from_rgba_unmultiplied(0xf2, 0xb8, 0x5c, 26);
+                                let accent_bg = theme::web::alpha(theme::web::accent(), 28);
+                                let warn_fg = theme::web::warning();
+                                let warn_bg = theme::web::alpha(warn_fg, 26);
                                 let downloading = app.is_local_downloading(&track.id);
                                 let badge: Option<(&str, Color32, Color32)> = if searching {
                                     Some(("Searching…", accent_fg, accent_bg))
@@ -465,7 +872,7 @@ pub fn track_row(
                                         Some((
                                             "Unavailable",
                                             theme::web::danger(),
-                                            Color32::from_rgba_unmultiplied(0xf2, 0x6d, 0x6d, 24),
+                                            theme::web::alpha(theme::web::danger(), 24),
                                         ))
                                     } else {
                                         Some(("Unknown", theme::web::muted(), theme::web::surface2()))
@@ -514,41 +921,108 @@ pub fn track_row(
                                 }
                             },
                         );
+                        if cols.show_album {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(cols.album, 56.0),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.set_width(cols.album);
+                                    if !track.album.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(track.album.clone())
+                                                    .size(13.0)
+                                                    .color(theme::web::muted()),
+                                            )
+                                            .truncate()
+                                            .selectable(false),
+                                        );
+                                    }
+                                },
+                            );
+                        }
+                        if cols.show_format {
+                            let (cell, _) = ui.allocate_exact_size(egui::vec2(cols.format, 56.0), Sense::hover());
+                            let fmt = track.display_format();
+                            if !fmt.is_empty() {
+                                let font = crate::theme::semibold(11.0);
+                                let galley = ui.painter().layout_no_wrap(fmt, font, theme::web::muted());
+                                let bw = (galley.size().x + 14.0).min(cell.width());
+                                let bh = 22.0;
+                                let badge = egui::Rect::from_min_size(
+                                    egui::pos2(cell.left(), cell.center().y - bh / 2.0),
+                                    egui::vec2(bw, bh),
+                                );
+                                ui.painter().rect_stroke(
+                                    badge,
+                                    CornerRadius::same(5),
+                                    egui::Stroke::new(1.0, theme::web::line3()),
+                                    egui::StrokeKind::Inside,
+                                );
+                                ui.painter().galley(
+                                    egui::pos2(
+                                        badge.center().x - galley.size().x / 2.0,
+                                        badge.center().y - galley.size().y / 2.0,
+                                    ),
+                                    galley,
+                                    theme::web::muted(),
+                                );
+                            }
+                        }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             let more_resp = ui
-                                .add(MaterialIconButton::standard("more_vert").label("More actions").icon_color(theme::web::muted()))
-                                .on_hover_text("More actions");
+                                .add(MaterialIconButton::standard("more_vert").label("More actions").icon_color(theme::web::muted()));
                             egui::Popup::menu(&more_resp).show(|ui| track_menu_ui(ui, track, liked, &mut action));
                             let heart_tip = if liked { "Remove from liked songs" } else { "Add to liked songs" };
                             let heart_color = if liked { theme::web::accent() } else { theme::web::muted() };
                             if ui
                                 .add(MaterialIconButton::standard("favorite").label(heart_tip).icon_color(heart_color))
-                                .on_hover_text(heart_tip)
                                 .clicked()
                             {
                                 action = Some(TrackMenuAction::ToggleLike);
+                            }
+                            if !compact {
+                                ui.add_space(4.0);
+                                let (dur_rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(42.0, 40.0),
+                                    egui::Sense::hover(),
+                                );
+                                let mut dur_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(dur_rect)
+                                        .layout(Layout::right_to_left(Align::Center)),
+                                );
+                                dur_ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format_duration(track.duration))
+                                            .size(12.0)
+                                            .color(theme::web::muted()),
+                                    )
+                                    .selectable(false),
+                                );
+                                ui.add_space(2.0);
                             }
                             if show_server_download {
                                 let tip = "Download to the Downtify server";
                                 if ui
                                     .add(MaterialIconButton::standard("download").label(tip).icon_color(theme::web::accent()))
-                                    .on_hover_text(tip)
                                     .clicked()
                                 {
                                     action = Some(TrackMenuAction::DownloadServer);
                                 }
-                            }
-                            if !compact {
-                                ui.add_space(6.0);
-                                ui.label(RichText::new(format_duration(track.duration)).size(12.0).color(theme::web::muted()));
                             }
                         });
                     });
                 },
             );
             if unavailable && !row_resp.hovered() && !searching {
-                ui.painter().rect_filled(row_rect, CornerRadius::same(10), Color32::from_rgba_unmultiplied(0, 0, 0, 110));
+                let dim = if theme::web::is_light() {
+                    theme::web::alpha(theme::web::bg(), 150)
+                } else {
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 110)
+                };
+                ui.painter().rect_filled(row_rect, CornerRadius::same(10), dim);
             }
         });
 
@@ -583,7 +1057,13 @@ pub fn track_row(
         Some(TrackMenuAction::DownloadServer) => app.queue_track_on_server(ui.ctx(), context, track),
         Some(TrackMenuAction::ToggleLike) => app.toggle_like(ui.ctx(), &track.id),
         Some(TrackMenuAction::GoToAlbum) => app.push(Route::Album(track.album_id.clone())),
-        Some(TrackMenuAction::GoToArtist) => app.push(Route::Artist(track.artist_id.clone())),
+        Some(TrackMenuAction::GoToArtist) => {
+            if !track.artist_id.is_empty() {
+                app.push(Route::Artist(track.artist_id.clone()));
+            } else {
+                app.open_remote_artist(ui.ctx(), &track.display_artist());
+            }
+        }
         Some(TrackMenuAction::Similar) => app.open_similar(ui.ctx(), track.display_artist(), track.display_title()),
         None => {}
     }
@@ -615,35 +1095,104 @@ pub fn eq_bars(ui: &mut Ui, size: f32, playing: bool) {
     }
 }
 
-/// Column titles above a song table, matching the web TrackList: #, Title and time.
-pub fn track_table_header(ui: &mut Ui) {
+/// Column widths for a song table row and its header, so they stay aligned.
+pub struct TrackColumns {
+    pub title: f32,
+    pub album: f32,
+    pub format: f32,
+    pub right: f32,
+    pub show_album: bool,
+    pub show_format: bool,
+}
+
+fn track_columns(total_w: f32, compact: bool, want_album: bool, want_format: bool) -> TrackColumns {
+    let right = if compact { 76.0 } else { 184.0 };
+    let base_fixed = if compact { 0.0 } else { 28.0 + 40.0 };
+    let mut show_album = want_album && !compact;
+    let mut show_format = want_format && !compact;
+    loop {
+        let album = if show_album { (total_w * 0.22).clamp(110.0, 190.0) } else { 0.0 };
+        let format = if show_format { 56.0 } else { 0.0 };
+        let gaps = if compact {
+            12.0
+        } else {
+            12.0 * (3.0 + f32::from(show_album) + f32::from(show_format))
+        };
+        let title = (total_w - base_fixed - right - album - format - gaps).max(0.0);
+        if title < 150.0 && show_album {
+            show_album = false;
+            continue;
+        }
+        if title < 110.0 && show_format {
+            show_format = false;
+            continue;
+        }
+        return TrackColumns {
+            title,
+            album,
+            format,
+            right,
+            show_album,
+            show_format,
+        };
+    }
+}
+
+/// Column titles above a song table, matching the web TrackList.
+pub fn track_table_header(ui: &mut Ui, show_album: bool, show_format: bool) {
     use crate::theme::web as t;
     egui::Frame::new()
         .inner_margin(Margin::symmetric(14, 0))
         .show(ui, |ui| {
             let w = ui.available_width();
             ui.set_width(w);
+            let cols = track_columns(w, false, show_album, show_format);
             ui.allocate_ui_with_layout(
                 egui::vec2(w, 34.0),
                 Layout::left_to_right(Align::Center),
                 |ui| {
                     ui.set_width(w);
                     ui.spacing_mut().item_spacing.x = 12.0;
+                    let font = egui::FontId::proportional(11.0);
                     let (num, _) = ui.allocate_exact_size(egui::vec2(28.0, 34.0), Sense::hover());
+                    ui.painter().text(num.center(), egui::Align2::CENTER_CENTER, "#", font.clone(), t::faint());
+                    ui.allocate_exact_size(egui::vec2(40.0, 34.0), Sense::hover());
+                    let (title, _) = ui.allocate_exact_size(egui::vec2(cols.title, 34.0), Sense::hover());
                     ui.painter().text(
-                        num.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "#",
-                        egui::FontId::proportional(11.0),
+                        egui::pos2(title.left(), title.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "TITLE",
+                        font.clone(),
                         t::faint(),
                     );
-                    ui.allocate_exact_size(egui::vec2(40.0, 34.0), Sense::hover());
-                    ui.label(RichText::new("TITLE").size(11.0).strong().color(t::faint()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.allocate_exact_size(egui::vec2(86.0, 34.0), Sense::hover());
-                        ui.label(RichText::new("TIME").size(11.0).strong().color(t::faint()));
-                    });
+                    if cols.show_album {
+                        let (album, _) = ui.allocate_exact_size(egui::vec2(cols.album, 34.0), Sense::hover());
+                        ui.painter().text(
+                            egui::pos2(album.left(), album.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "ALBUM",
+                            font.clone(),
+                            t::faint(),
+                        );
+                    }
+                    if cols.show_format {
+                        let (format, _) = ui.allocate_exact_size(egui::vec2(cols.format, 34.0), Sense::hover());
+                        ui.painter().text(
+                            egui::pos2(format.left(), format.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "FORMAT",
+                            font.clone(),
+                            t::faint(),
+                        );
+                    }
+                    let (right, _) = ui.allocate_exact_size(egui::vec2(cols.right, 34.0), Sense::hover());
+                    ui.painter().text(
+                        egui::pos2((right.right() - 88.0).max(right.left()), right.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        "TIME",
+                        font,
+                        t::faint(),
+                    );
                 },
             );
             let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), Sense::hover());
@@ -800,6 +1349,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         connect::show(app, ui);
         return;
     }
+    shortcuts::handle_keys(app, &ctx);
     // Sorted lists and liked songs are rebuilt here only when the data changed.
     app.ensure_derived();
 
@@ -809,12 +1359,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             .frame(egui::Frame::new().fill(m3(&ctx, ColorRole::SurfaceContainerLowest)))
             .show(ui, |ui| now_playing::show(app, ui));
         show_toast(app, &ctx, 0.0);
+        shortcuts::show_dialog(app, &ctx);
         return;
     }
 
     // Full-height sidebar on the left: logo and name at the top, pages, playlists, footer.
+    let rail_w = if app.store.settings.sidebar_collapsed { 72.0 } else { 248.0 };
     egui::Panel::left("nav_rail")
-        .exact_size(248.0)
+        .exact_size(rail_w)
         .resizable(false)
         .frame(egui::Frame::new().fill(theme::web::side()).inner_margin(Margin::ZERO))
         .show(ui, |ui| rail(app, ui));
@@ -832,6 +1384,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     let playing = app.player.loaded;
     let bottom_pad = if playing { 108 } else { 14 };
+    let page_max = route_max_width(&app.route);
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
@@ -839,30 +1392,60 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 .inner_margin(Margin { left: 40, right: 40, top: 16, bottom: bottom_pad }),
         )
         .show(ui, |ui| {
-            match app.route.clone() {
-                Route::Home => home::show(app, ui),
-                Route::Search => search::show(app, ui),
-                Route::Library => library::show(app, ui),
-                Route::Settings => settings::show(app, ui),
-                Route::About => settings::about(app, ui),
-                Route::Album(id) => library::album_page(app, ui, &id),
-                Route::Artist(id) => library::artist_page(app, ui, &id),
-                Route::Playlist(name) => library::playlist_page(app, ui, &name),
-                Route::Liked => library::liked_page(app, ui),
-                Route::NowPlaying | Route::Queue | Route::Lyrics => now_playing::show(app, ui),
-                Route::Downloads => downloads::show(app, ui),
-                Route::Charts => charts::show(app, ui),
-                Route::Similar => similar::show(app, ui),
-                Route::Discover => discover::hub(app, ui),
-                Route::Stats => stats::show(app, ui),
-                Route::StatsYear(year) => stats::recap(app, ui, year),
-                Route::Podcasts => podcasts::show(app, ui),
-                Route::PodcastShow(id) => podcasts::show_page(app, ui, id),
-                Route::RemoteArtist(key) => discover::artist_page(app, ui, &key),
-                Route::RemoteAlbum(key) => discover::album_page(app, ui, &key),
-            }
+            // Center the page and stop it from growing without a limit on wide windows.
+            let avail = ui.available_size();
+            let width = avail.x.min(page_max);
+            let pad = ((avail.x - width) / 2.0).max(0.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                if pad > 0.0 {
+                    ui.add_space(pad);
+                }
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    ui.set_height(avail.y);
+                    match app.route.clone() {
+                        Route::Home => home::show(app, ui),
+                        Route::Search => search::show(app, ui),
+                        Route::Library => library::show(app, ui),
+                        Route::Settings => settings::show(app, ui),
+                        Route::Album(id) => library::album_page(app, ui, &id),
+                        Route::Artist(id) => {
+                            // Library artists lead to the same complete artist page
+                            // as the rest of the app.
+                            let name = app.artists.iter().find(|a| a.id == id).map(|a| a.name.clone());
+                            match name {
+                                Some(name) => {
+                                    let key = format!("name:{}", name.trim());
+                                    discover::artist_page(app, ui, &key);
+                                }
+                                None => {
+                                    ui.label(
+                                        RichText::new("Artist not found.")
+                                            .color(crate::theme::web::muted()),
+                                    );
+                                }
+                            }
+                        }
+                        Route::Playlist(name) => library::playlist_page(app, ui, &name),
+                        Route::Liked => library::liked_page(app, ui),
+                        Route::NowPlaying | Route::Queue | Route::Lyrics => now_playing::show(app, ui),
+                        Route::Downloads => downloads::show(app, ui),
+                        Route::Charts => charts::show(app, ui),
+                        Route::Similar => similar::show(app, ui),
+                        Route::Discover => discover::hub(app, ui),
+                        Route::Stats => stats::show(app, ui),
+                        Route::StatsYear(year) => stats::recap(app, ui, year),
+                        Route::Podcasts => podcasts::show(app, ui),
+                        Route::PodcastShow(id) => podcasts::show_page(app, ui, id),
+                        Route::RemoteArtist(key) => discover::artist_page(app, ui, &key),
+                        Route::RemoteAlbum(key) => discover::album_page(app, ui, &key),
+                    }
+                });
+            });
         });
     playlist_dialogs(app, &ctx);
+    shortcuts::show_dialog(app, &ctx);
     if playing {
         mini_player_float(app, &ctx);
         up_next_float(app, &ctx);
@@ -1014,7 +1597,7 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                     }
                     if let Some(err) = &dlg.error {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(err).size(13.0).color(Color32::from_rgb(0xF2, 0x7B, 0x7B)));
+                        ui.label(RichText::new(err).size(13.0).color(theme::web::danger()));
                     }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
@@ -1076,7 +1659,7 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
                     }
                     if let Some(err) = &dlg.error {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(err).size(13.0).color(Color32::from_rgb(0xF2, 0x7B, 0x7B)));
+                        ui.label(RichText::new(err).size(13.0).color(theme::web::danger()));
                     }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
@@ -1107,7 +1690,7 @@ fn playlist_dialogs(app: &mut App, ctx: &Context) {
 /// bottom edge, 24 px in from both sides of the content area.
 fn mini_player_float(app: &mut App, ctx: &Context) {
     let screen = ctx.content_rect();
-    let side = 248.0;
+    let side = if app.store.settings.sidebar_collapsed { 72.0 } else { 248.0 };
     let margin = 24.0;
     let height = 76.0;
     let width = (screen.width() - side - margin * 2.0).max(0.0);
@@ -1146,7 +1729,7 @@ fn up_next_float(app: &mut App, ctx: &Context) {
     let artist = next.track.display_artist();
     let text = format!("{title} · {artist}");
     let screen = ctx.content_rect();
-    let side = 248.0;
+    let side = if app.store.settings.sidebar_collapsed { 72.0 } else { 248.0 };
     let margin = 24.0;
     let height = 30.0;
     let max_total = (screen.width() - side - margin * 2.0).clamp(0.0, 620.0);
@@ -1212,6 +1795,15 @@ fn show_toast(app: &mut App, _ctx: &Context, _gap: f32) {
     }
 }
 
+/// Content max width per page, like the web views: 1280 px for settings and
+/// stats, 1680 px for the rest. The shell padding sits outside this width.
+fn route_max_width(route: &Route) -> f32 {
+    match route {
+        Route::Settings | Route::Stats | Route::StatsYear(_) | Route::Downloads => 1280.0,
+        _ => 1680.0,
+    }
+}
+
 /// The top bar: back arrow, the pill search bar and sync, over the content only.
 fn header(app: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {
@@ -1221,11 +1813,8 @@ fn header(app: &mut App, ui: &mut Ui) {
             app.back();
         }
         let _ = flat_icon_button_sized(ui, "chevron_right", "Forward", false, false, 32.0, 16.0);
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
-            app.focus_search = true;
-        }
-        // Right side has a fixed 40 px slot (sync or spinner), so nothing moves while syncing.
-        let right_w = 40.0 + 12.0;
+        // Right side has three 40 px slots: sync (or spinner), theme and shortcuts.
+        let right_w = 40.0 * 3.0 + 8.0 * 2.0 + 12.0;
         let search_w = (ui.available_width() - right_w).clamp(220.0, 576.0);
         let is_link = CatalogLinks::is_link(&app.search.query);
         let stroke = if is_link {
@@ -1314,39 +1903,68 @@ fn header(app: &mut App, ui: &mut Ui) {
                 });
             });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // One fixed slot: the sync button, or the spinner that takes its place.
+            // One fixed 40 px slot: the sync button, or the spinner that takes its place.
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), Sense::click());
             if app.syncing {
-                let ctx = ui.ctx().clone();
-                let cr = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(cr), |ui| {
-                    ui.add(MaterialProgress::circular().indeterminate(true).size(egui::vec2(18.0, 18.0)));
-                });
-                let _ = ctx;
+                paint_header_spinner(ui, rect);
                 resp.on_hover_text("Syncing…");
             } else {
+                crate::app_mcp::element(ui, "icon_button", "Refresh the library from the server", rect, true, false);
                 if resp.hovered() {
                     ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::surface2());
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                ui.put(
-                    egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0)),
-                    icon("sync").size(18.0).color(if resp.hovered() { theme::web::text() } else { theme::web::muted() }),
+                shortcuts::paint_header_icon(
+                    ui,
+                    rect,
+                    "sync",
+                    if resp.hovered() { theme::web::text() } else { theme::web::muted() },
                 );
                 if resp.on_hover_text("Refresh the library from the server").clicked() {
                     app.start_sync(ui.ctx(), true);
                 }
+            }
+            let ctx = ui.ctx().clone();
+            let dark = app.is_dark(&ctx);
+            let (theme_icon, theme_tip) = if dark {
+                ("sun", "Switch to light theme")
+            } else {
+                ("moon", "Switch to dark theme")
+            };
+            if shortcuts::header_button(ui, theme_icon, theme_tip) {
+                shortcuts::toggle_theme(app, &ctx);
+            }
+            if shortcuts::header_button(ui, "keyboard", "Keyboard shortcuts") {
+                app.shortcuts_dialog = true;
             }
             if app.server_offline {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new("Server offline · saved library")
                         .size(12.0)
-                        .color(Color32::from_rgb(0xE8, 0xB9, 0x5A)),
+                        .color(theme::web::warning()),
                 );
             }
         });
     });
+}
+
+/// A small indeterminate spinner drawn in the center of a header slot.
+fn paint_header_spinner(ui: &Ui, rect: egui::Rect) {
+    let center = rect.center();
+    let radius = 8.0;
+    let start = (ui.input(|i| i.time) as f32 * 5.0) % std::f32::consts::TAU;
+    let points: Vec<egui::Pos2> = (0..=28)
+        .map(|i| {
+            let angle = start + (i as f32 / 28.0) * std::f32::consts::TAU * 0.72;
+            center + egui::vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(
+        points,
+        egui::Stroke::new(2.0, theme::web::accent()),
+    ));
+    ui.ctx().request_repaint();
 }
 
 /// A flat ghost icon button (web UiIconButton): default md is 40 px with an 18 px icon.
@@ -1387,44 +2005,73 @@ fn flat_icon_button_sized(
 }
 
 /// A sidebar row like the web SideNav: 40 px high, icon 18, soft active fill.
-fn nav_row(ui: &mut Ui, active: bool, label: &str, icon_name: &str, badge: Option<usize>) -> bool {
+fn nav_row(ui: &mut Ui, active: bool, label: &str, icon_name: &str, badge: Option<usize>, collapsed: bool) -> bool {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 40.0), Sense::click());
+    crate::app_mcp::element(ui, "nav", label, rect, true, active);
     if active {
         ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::surface2());
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(0x16, 0x17, 0x1a));
+        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::web::raised());
     }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let icon_color = if active { theme::web::accent() } else { theme::web::muted() };
     let text_color = if active { theme::web::text() } else { theme::web::muted() };
-    let icon_rect = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 11.0), egui::vec2(18.0, 18.0));
-    paint_icon(ui, icon_rect, icon_name, icon_color);
-    ui.painter().text(
-        egui::pos2(rect.left() + 42.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        if active { theme::semibold(14.0) } else { theme::medium(14.0) },
-        text_color,
-    );
-    if let Some(n) = badge.filter(|n| *n > 0) {
-        let text = if n > 99 { "99+".to_string() } else { n.to_string() };
-        let pill = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 10.0 - 26.0, rect.center().y - 10.0),
-            egui::vec2(26.0, 20.0),
+    if collapsed {
+        paint_icon(
+            ui,
+            egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0)),
+            icon_name,
+            icon_color,
         );
-        ui.painter().rect_filled(pill, CornerRadius::same(10), theme::web::accent());
+    } else {
+        let icon_rect = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 11.0), egui::vec2(18.0, 18.0));
+        paint_icon(ui, icon_rect, icon_name, icon_color);
         ui.painter().text(
-            pill.center(),
-            egui::Align2::CENTER_CENTER,
-            text,
-            egui::FontId::proportional(11.0),
-            theme::web::on_accent(),
+            egui::pos2(rect.left() + 42.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            if active { theme::semibold(14.0) } else { theme::medium(14.0) },
+            text_color,
         );
     }
-    resp.clicked()
+    if let Some(n) = badge.filter(|n| *n > 0) {
+        let text = if n > 99 { "99+".to_string() } else { n.to_string() };
+        if collapsed {
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(rect.right() - 19.0, rect.top() + 2.0),
+                egui::vec2(17.0, 16.0),
+            );
+            ui.painter().rect_filled(pill, CornerRadius::same(8), theme::web::accent());
+            ui.painter().text(
+                pill.center(),
+                egui::Align2::CENTER_CENTER,
+                if n > 99 { "+".to_string() } else { n.to_string() },
+                egui::FontId::proportional(10.0),
+                theme::web::on_accent(),
+            );
+        } else {
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(rect.right() - 10.0 - 26.0, rect.center().y - 10.0),
+                egui::vec2(26.0, 20.0),
+            );
+            ui.painter().rect_filled(pill, CornerRadius::same(10), theme::web::accent());
+            ui.painter().text(
+                pill.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(11.0),
+                theme::web::on_accent(),
+            );
+        }
+    }
+    if collapsed {
+        resp.on_hover_text(label).clicked()
+    } else {
+        resp.clicked()
+    }
 }
 
 /// Underline tabs with count badges, like the web library header.
@@ -1470,34 +2117,37 @@ pub fn tab_row(ui: &mut Ui, tabs: &[(&str, Option<usize>)], selected: usize) -> 
 /// Sidebar, like the web SideNav: logo and name in a 73 px top block, the pages and playlists
 /// in a scrolling middle, and the account block with a top border at the bottom.
 fn rail(app: &mut App, ui: &mut Ui) {
+    let collapsed = app.store.settings.sidebar_collapsed;
     let w = ui.available_width();
-    // Brand block.
+    // Brand block: the logo stays, the name hides when the sidebar is icons only.
     let (brand_rect, brand_resp) = ui.allocate_exact_size(egui::vec2(w, 73.0), Sense::click());
     if brand_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    if brand_resp.clicked() {
+    if brand_resp.on_hover_text("Home").clicked() {
         app.go_top(Route::Home);
     }
-    if let Some(logo) = app.logo.clone() {
+    {
+        let logo_x = if collapsed {
+            brand_rect.left() + (w - 28.0) / 2.0
+        } else {
+            brand_rect.left() + 26.0
+        };
         let logo_rect = egui::Rect::from_min_size(
-            egui::pos2(brand_rect.left() + 26.0, brand_rect.center().y - 14.0),
+            egui::pos2(logo_x, brand_rect.center().y - 14.0),
             egui::vec2(28.0, 28.0),
         );
-        ui.painter().image(
-            logo.id(),
-            logo_rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            Color32::WHITE,
+        paint_logo(ui, logo_rect);
+    }
+    if !collapsed {
+        ui.painter().text(
+            egui::pos2(brand_rect.left() + 64.0, brand_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "Downtify",
+            theme::display(19.0),
+            theme::web::text(),
         );
     }
-    ui.painter().text(
-        egui::pos2(brand_rect.left() + 64.0, brand_rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        "Downtify",
-        theme::display(19.0),
-        theme::web::text(),
-    );
     ui.painter().hline(
         brand_rect.x_range(),
         brand_rect.bottom() - 0.5,
@@ -1515,17 +2165,18 @@ fn rail(app: &mut App, ui: &mut Ui) {
         .filter(|j| matches!(j.status, crate::app::LocalJobStatus::Queued | crate::app::LocalJobStatus::Downloading))
         .count();
     let pending = pending_server + pending_local;
-    let footer_h = 160.0;
+    let footer_h = 184.0;
     let list_h = (ui.available_height() - footer_h).max(90.0);
-    egui::ScrollArea::vertical()
+    let side_margin = if collapsed { 12 } else { 16 };
+    let rail_scroll = egui::ScrollArea::vertical()
         .id_salt("rail-scroll")
         .max_height(list_h)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             egui::Frame::new()
-                .inner_margin(Margin { left: 16, right: 16, top: 16, bottom: 4 })
+                .inner_margin(Margin { left: side_margin, right: side_margin, top: 12, bottom: 16 })
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     let items = [
                         (Route::Home, "Home", "home", None),
                         (Route::Search, "Search", "search", None),
@@ -1540,14 +2191,15 @@ fn rail(app: &mut App, ui: &mut Ui) {
                     for (route, label, ic, badge) in items {
                         let active = app.route == route
                             || (route == Route::Stats && matches!(app.route, Route::StatsYear(_)));
-                        if nav_row(ui, active, label, ic, badge) {
+                        if nav_row(ui, active, label, ic, badge, collapsed) {
                             app.go_top(route);
                         }
                     }
 
-                    ui.add_space(18.0);
+                    if !collapsed {
+                    ui.add_space(20.0);
                     egui::Frame::new()
-                        .inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 4 })
+                        .inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 6 })
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
@@ -1575,7 +2227,7 @@ fn rail(app: &mut App, ui: &mut Ui) {
                                 });
                             });
                         });
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
 
                     let mut playlists: Vec<Playlist> = app
                         .playlists
@@ -1589,7 +2241,7 @@ fn rail(app: &mut App, ui: &mut Ui) {
                     playlists.sort_by_key(|pl| !app.playlist_is_own(pl));
                     let cover_keys: Vec<Option<String>> =
                         playlists.iter().map(|pl| playlist_cover_key(app, pl)).collect();
-                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     if rail_playlist_row(app, ui, Some("liked"), "favorite", "Liked songs", app.likes.len()) {
                         app.push(Route::Liked);
                     }
@@ -1600,47 +2252,80 @@ fn rail(app: &mut App, ui: &mut Ui) {
                             app.push(Route::Playlist(pl.name.clone()));
                         }
                     }
+                    }
                 });
         });
+    // Soft fade at the bottom of the scrolling list so a partly hidden row
+    // does not look cut off or layered over the footer.
+    if !collapsed {
+        let bottom = rail_scroll.inner_rect.bottom();
+        let top = bottom - 26.0;
+        let left = ui.max_rect().left();
+        let right = ui.max_rect().right();
+        let side = theme::web::side();
+        let clear = Color32::from_rgba_unmultiplied(side.r(), side.g(), side.b(), 0);
+        let mut mesh = egui::Mesh::default();
+        for (pos, color) in [
+            (egui::pos2(left, top), clear),
+            (egui::pos2(right, top), clear),
+            (egui::pos2(left, bottom), side),
+            (egui::pos2(right, bottom), side),
+        ] {
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos,
+                uv: egui::pos2(0.0, 0.0),
+                color,
+            });
+        }
+        mesh.indices.extend_from_slice(&[0, 1, 2, 2, 1, 3]);
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
 
     ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+        // Opaque fill keeps scrolling playlist rows from showing through the footer
+        // when the window is short or a row is hovered.
         egui::Frame::new()
-            .inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 12 })
+            .fill(theme::web::side())
+            .inner_margin(Margin { left: side_margin, right: side_margin, top: 0, bottom: 12 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 4.0;
-                if let Some(session) = &app.session {
-                    let server = if session.server_name.is_empty() {
-                        session.base_url.clone()
-                    } else {
-                        session.server_name.clone()
-                    };
-                    let label = if session.username.is_empty() {
-                        server
-                    } else {
-                        format!("{} · {}", session.username, server)
-                    };
-                    ui.add(
-                        egui::Label::new(RichText::new(label).size(11.0).color(theme::web::faint()))
-                            .truncate()
-                            .selectable(false),
-                    );
+                if !collapsed {
+                    if let Some(session) = &app.session {
+                        let server = if session.server_name.is_empty() {
+                            session.base_url.clone()
+                        } else {
+                            session.server_name.clone()
+                        };
+                        let label = if session.username.is_empty() {
+                            server
+                        } else {
+                            format!("{} · {}", session.username, server)
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(label).size(11.0).color(theme::web::faint()))
+                                .truncate()
+                                .selectable(false),
+                        );
+                    }
+                    if !app.audio.available {
+                        ui.label(
+                            RichText::new("ffplay not found: audio is off")
+                                .size(11.0)
+                                .color(theme::web::danger()),
+                        );
+                    }
                 }
-                if !app.audio.available {
-                    ui.label(
-                        RichText::new("ffplay not found: audio is off")
-                            .size(11.0)
-                            .color(theme::web::danger()),
-                    );
-                }
-                if nav_row(ui, app.route == Route::About, "About", "info", None) {
-                    app.go_top(Route::About);
-                }
-                if app.session.is_some() && nav_row(ui, false, "Sign out", "log-out", None) {
+                if app.session.is_some() && nav_row(ui, false, "Sign out", "log-out", None, collapsed) {
                     app.sign_out(ui.ctx());
                 }
-                if nav_row(ui, app.route == Route::Settings, "Settings", "settings", None) {
+                if nav_row(ui, app.route == Route::Settings, "Settings", "settings", None, collapsed) {
                     app.go_top(Route::Settings);
+                }
+                let collapse_label = if collapsed { "Expand sidebar" } else { "Collapse sidebar" };
+                if nav_row(ui, false, collapse_label, "panel-left", None, collapsed) {
+                    app.store.settings.sidebar_collapsed = !collapsed;
+                    app.save();
                 }
                 ui.add_space(6.0);
                 let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
@@ -1667,19 +2352,19 @@ fn rail_playlist_row(
     count: usize,
 ) -> bool {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 44.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 48.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(0x16, 0x17, 0x1a));
+        ui.painter().rect_filled(rect, CornerRadius::same(12), theme::web::raised());
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     ui.scope_builder(
-        egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(12.0, 5.0))),
+        egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(12.0, 6.0))),
         |ui| {
             ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                cover_image_icon(app, ui, cover_key, 30.0, 7, placeholder);
+                ui.spacing_mut().item_spacing.x = 12.0;
+                cover_image_icon(app, ui, cover_key, 32.0, 7, placeholder);
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.spacing_mut().item_spacing.y = 1.0;
                     ui.add(
                         egui::Label::new(
                             RichText::new(title)
@@ -1707,7 +2392,6 @@ fn back_row(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         if ui
             .add(MaterialIconButton::standard("arrow_back").label("Back"))
-            .on_hover_text("Back")
             .clicked()
         {
             clicked = true;
@@ -1909,12 +2593,15 @@ fn transport(app: &mut App, ui: &mut Ui, plan: MiniPlan) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let bg = if resp.is_pointer_button_down_on() {
-        Color32::from_white_alpha(205)
+        theme::web::invert_pressed()
     } else if resp.hovered() {
-        Color32::from_white_alpha(240)
+        theme::web::invert_hover()
     } else {
         theme::web::invert()
     };
+    ui.painter().add(egui::Shape::Rect(
+        theme::web::shadow_cover().as_shape(rect, CornerRadius::same(255)),
+    ));
     ui.painter().circle_filled(rect.center(), rect.width() / 2.0, bg);
     let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
     if app.player.buffering && app.player.playing {
@@ -1975,10 +2662,17 @@ pub fn volume_control_style(app: &mut App, ui: &mut Ui, width: f32, icon_color: 
     if icon_resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let mut restart = false;
+    let mut save = false;
     if icon_resp.on_hover_text("Mute / unmute").clicked() {
-        app.player.volume = if app.player.volume > 0.001 { 0.0 } else { 0.8 };
-        restart = true;
+        app.player.volume = if app.player.volume > 0.001 {
+            let old = app.player.volume;
+            app.unmuted_volume = old;
+            0.0
+        } else {
+            app.unmuted_volume.clamp(0.05, 1.0)
+        };
+        app.audio.set_volume(app.player.volume);
+        save = true;
     }
     ui.add_space(8.0);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width.max(40.0), 22.0), Sense::click_and_drag());
@@ -1992,7 +2686,7 @@ pub fn volume_control_style(app: &mut App, ui: &mut Ui, width: f32, icon_color: 
     ui.painter().rect_filled(
         track_rect,
         CornerRadius::same(4),
-        Color32::from_rgba_unmultiplied(255, 255, 255, 90),
+        theme::web::alpha(theme::web::text(), 75),
     );
     let v = app.player.volume.clamp(0.0, 1.0);
     let fill_rect = egui::Rect::from_min_size(track_rect.min, egui::vec2(track_rect.width() * v, track_h));
@@ -2005,16 +2699,20 @@ pub fn volume_control_style(app: &mut App, ui: &mut Ui, width: f32, icon_color: 
     if (resp.clicked() || resp.dragged()) && track_rect.width() > 0.0 {
         if let Some(p) = resp.interact_pointer_pos() {
             app.player.volume = ((p.x - track_rect.left()) / track_rect.width()).clamp(0.0, 1.0);
-            if resp.drag_stopped() || resp.clicked() {
-                restart = true;
+            app.audio.set_volume(app.player.volume);
+            if app.player.volume > 0.001 {
+                app.unmuted_volume = app.player.volume;
+            }
+            if resp.clicked() {
+                save = true;
             }
         }
     }
-    if restart {
-        app.audio.stop();
-        if app.player.playing {
-            app.player.audio_token = app.player.audio_token.wrapping_add(1);
-        }
+    // Save when the drag ends, even when the pointer left the slider.
+    if resp.drag_stopped() {
+        save = true;
+    }
+    if save {
         app.save();
     }
 }
@@ -2049,7 +2747,9 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
             |ui| {
                 ui.set_width(left_w);
                 ui.spacing_mut().item_spacing.x = 10.0;
-                let key = current_item_cover_key(&item);
+                let actual_key = current_item_cover_key(app, &item);
+                let ctx = ui.ctx().clone();
+                let key = app.player_cover_key(&ctx, actual_key.as_deref());
                 cover_image(app, ui, key.as_deref(), 48.0, 10);
                 let like_space = if plan.like { 10.0 + 40.0 } else { 0.0 };
                 let text_w = (left_w - 48.0 - 10.0 - like_space).max(20.0);
@@ -2242,11 +2942,14 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                         },
                     );
                 } else if flat_icon_button(ui, "volume_up", "Mute / unmute", app.player.volume <= 0.001, true) {
-                    app.player.volume = if app.player.volume > 0.001 { 0.0 } else { 0.8 };
-                    app.audio.stop();
-                    if app.player.playing {
-                        app.player.audio_token = app.player.audio_token.wrapping_add(1);
-                    }
+                    app.player.volume = if app.player.volume > 0.001 {
+                        let old = app.player.volume;
+                        app.unmuted_volume = old;
+                        0.0
+                    } else {
+                        app.unmuted_volume.clamp(0.05, 1.0)
+                    };
+                    app.audio.set_volume(app.player.volume);
                     app.save();
                 }
                 if plan.up_next && flat_icon_button(ui, "queue_music", "Up next", false, true) {
@@ -2257,7 +2960,7 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
                 }
                 if plan.clock {
                     let (crect, _) = ui.allocate_exact_size(egui::vec2(80.0, 20.0), Sense::hover());
-                    let clock_font = egui::FontId::proportional(12.0);
+                    let clock_font = egui::FontId::monospace(12.0);
                     let text = format!(
                         "{} / {}",
                         format_position(app.player.position_ms),
@@ -2316,13 +3019,16 @@ fn mini_player(app: &mut App, ui: &mut Ui) {
 }
 
 /// Active cover key for the player's current song.
-pub fn current_item_cover_key(item: &QueueItem) -> Option<String> {
+pub fn current_item_cover_key(app: &App, item: &QueueItem) -> Option<String> {
+    if let Some(key) = app.cover_key_for_track(&item.track) {
+        return Some(key);
+    }
     if let Some(url) = item.cover_url.as_ref() {
         if !url.trim().is_empty() {
             return Some(format!("url:{}", url.trim()));
         }
     }
-    track_cover_key(&item.track)
+    None
 }
 
 #[allow(dead_code)]

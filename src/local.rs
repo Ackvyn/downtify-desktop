@@ -290,6 +290,56 @@ pub fn save_cover_sidecar(audio: &Path, bytes: &[u8]) -> bool {
     std::fs::write(dest, bytes).is_ok()
 }
 
+/// Replaces the embedded cover art with the given image. Keeps the audio
+/// stream as is and leaves the original file when ffmpeg cannot do the write.
+/// Returns true when the file was updated.
+pub fn embed_cover_bytes(audio: &Path, bytes: &[u8]) -> bool {
+    let Ok(img) = image::load_from_memory(bytes) else {
+        return false;
+    };
+    let Some(tool) = find_ffmpeg() else {
+        return false;
+    };
+    let Some(ext) = audio.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let Some(stem) = audio.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let Some(dir) = audio.parent() else {
+        return false;
+    };
+    let cover = dir.join(format!(".{stem}.cover-art.jpg"));
+    if img.save_with_format(&cover, image::ImageFormat::Jpeg).is_err() {
+        let _ = std::fs::remove_file(&cover);
+        return false;
+    }
+    let temp = dir.join(format!(".{stem}.cover-embed.{ext}"));
+    let mut cmd = Command::new(tool);
+    cmd.args(["-y", "-v", "error", "-i"])
+        .arg(audio)
+        .arg("-i")
+        .arg(&cover)
+        .args(["-map", "0:a:0", "-map", "1:v:0", "-c:a", "copy", "-map_metadata", "0", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]);
+    if ext.eq_ignore_ascii_case("mp3") {
+        cmd.args(["-id3v2_version", "3"]);
+    }
+    let ok = cmd
+        .arg(&temp)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    let _ = std::fs::remove_file(&cover);
+    if ok && temp.metadata().map(|m| m.len() > 1024).unwrap_or(false) && std::fs::rename(&temp, audio).is_ok() {
+        return true;
+    }
+    let _ = std::fs::remove_file(&temp);
+    false
+}
+
 pub fn find_ffprobe() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("DOWNTIFY_FFPROBE") {
         let p = PathBuf::from(p);

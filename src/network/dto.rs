@@ -57,6 +57,7 @@ pub struct LibraryPageDto {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct TrackDto {
+    #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub file: String,

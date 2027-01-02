@@ -84,6 +84,22 @@ impl Track {
         }
     }
 
+    /// File format shown in song tables, like the web TrackList: the file
+    /// extension in capitals, else the codec tag.
+    pub fn display_format(&self) -> String {
+        let file = self.file.rsplit('/').next().unwrap_or("");
+        if let Some((_, ext)) = file.rsplit_once('.') {
+            let ext = ext.trim();
+            if !ext.is_empty()
+                && ext.len() <= 5
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                return ext.to_uppercase();
+            }
+        }
+        self.codec.trim().to_uppercase()
+    }
+
     pub fn is_lossless(&self) -> bool {
         matches!(self.codec.to_lowercase().as_str(), "flac" | "alac" | "wav")
     }

@@ -1,8 +1,17 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use url::Url;
 
+fn null_to_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+
 /// Where a song found through the server's search comes from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CatalogSource {
     Spotify,
     YouTube,
@@ -34,7 +43,7 @@ impl CatalogSource {
 }
 
 /// A song the server can download, not in the library yet. `raw` is the server's own object.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RemoteSong {
     pub id: String,
     pub title: String,
@@ -58,7 +67,7 @@ impl RemoteSong {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteAlbum {
     pub id: String,
     pub title: String,
@@ -82,7 +91,7 @@ impl RemoteAlbum {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkKind {
     Track,
     Album,
@@ -90,7 +99,7 @@ pub enum LinkKind {
     Artist,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResolvedLink {
     pub url: String,
     pub kind: LinkKind,
@@ -185,7 +194,7 @@ pub struct ServerJob {
 }
 
 /// One artist in the Discover chart (`GET /api/discover/chart`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ChartArtist {
     pub id: String,
     pub name: String,
@@ -211,7 +220,7 @@ pub struct ChartPage {
 }
 
 /// An artist summary from a Deezer search or related list.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteArtistInfo {
     pub id: String,
     pub name: String,
@@ -222,7 +231,7 @@ pub struct RemoteArtistInfo {
 }
 
 /// Everything an artist page shows. Deezer's public API supplies the rows.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteArtistPage {
     pub info: RemoteArtistInfo,
     pub top_songs: Vec<RemoteSong>,
@@ -231,7 +240,7 @@ pub struct RemoteArtistPage {
 }
 
 /// An album's own details on top of its summary row.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteAlbumDetail {
     pub album: RemoteAlbum,
     pub artist_id: String,
@@ -243,9 +252,62 @@ pub struct RemoteAlbumDetail {
 }
 
 /// Everything an album page shows.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteAlbumPage {
     pub detail: RemoteAlbumDetail,
     pub tracks: Vec<RemoteSong>,
     pub more_by: Vec<RemoteAlbum>,
+}
+
+/// Saved artist profile from `GET /api/artists/profile`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ArtistProfile {
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub name: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub bio: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub origin: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub born_or_formed: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub genre: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub is_group: Option<bool>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub banner_bg_color: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub platforms_id: std::collections::HashMap<String, String>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub social: std::collections::HashMap<String, String>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub related_artists: Vec<String>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub current_cover: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub current_cover_banner: String,
+}
+
+/// Saved artist photo and banner from `GET /api/artists/art`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ArtistArt {
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub photo_url: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub banner_url: String,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub photo_version: Option<i64>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub banner_version: Option<i64>,
+}
+
+/// One photo or banner candidate from the server's art search.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ArtistArtCandidate {
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub image_url: String,
 }

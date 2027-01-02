@@ -28,8 +28,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
             if !app.chart_loading
                 && ui
-                    .add(MaterialIconButton::standard("refresh").label("Refresh"))
-                    .on_hover_text("Refresh the charts")
+                    .add(MaterialIconButton::standard("refresh").label("Refresh the charts"))
                     .clicked()
             {
                 app.load_chart_force(ui.ctx());
@@ -46,12 +45,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     let Some(chart) = app.chart.clone() else {
         if app.chart_loading {
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new("Loading the charts…")
-                    .size(14.0)
-                    .color(m3(ui.ctx(), ColorRole::OnSurfaceVariant)),
-            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for w in [72.0, 82.0, 78.0, 86.0] {
+                    crate::ui::skeleton_rect(ui, egui::vec2(w, 34.0), 9);
+                }
+            });
+            ui.add_space(14.0);
+            crate::ui::skeleton_track_rows(ui, 9);
         } else if let Some(err) = &app.chart_error {
             ui.add_space(12.0);
             ui.label(

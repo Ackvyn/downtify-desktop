@@ -40,6 +40,12 @@ pub fn artists(tracks: &[Track]) -> Vec<Artist> {
 }
 
 pub fn album_of(id: &str, group: Vec<Track>) -> Album {
+    // Pick the album cover in library order, before sorting by track number,
+    // so every song on the album uses the same cover.
+    let cover_id = group
+        .iter()
+        .find(|t| t.has_cover && !t.id.is_empty())
+        .map(|t| t.id.clone());
     let mut sorted = group;
     sorted.sort_by(|a, b| {
         let ka = if a.track_number > 0 { a.track_number } else { i32::MAX };
@@ -53,6 +59,7 @@ pub fn album_of(id: &str, group: Vec<Track>) -> Album {
         artist_id: sorted.first().map(|t| t.artist_id.clone()).unwrap_or_default(),
         year: most_common(sorted.iter().map(|t| t.year.clone())),
         tracks: sorted.clone(),
+        cover_id,
         added: sorted.iter().map(|t| t.added).max().unwrap_or(0),
     }
 }

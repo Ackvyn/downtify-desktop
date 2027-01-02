@@ -23,7 +23,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         let center = egui::pos2(ui.max_rect().center().x, ui.max_rect().top() + 90.0);
                         for i in 0..8 {
                             let radius = 240.0 - i as f32 * 26.0;
-                            ui.painter().circle_filled(center, radius, Color32::from_rgba_unmultiplied(0x1a, 0xd0, 0x5c, 3));
+                            ui.painter().circle_filled(center, radius, web::alpha(web::accent(), 3));
                         }
                         ui.add_space((ui.available_height() * 0.09).clamp(8.0, 76.0));
                     });
@@ -70,17 +70,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 fn brand_header(app: &App, ui: &mut Ui, title: &str, body: &str) {
     ui.vertical_centered(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::hover());
-        if let Some(logo) = app.logo.as_ref() {
-            ui.painter().image(
-                logo.id(),
-                rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            ui.painter().circle_filled(rect.center(), 24.0, web::accent());
-            crate::ui::icons::paint_icon(ui, rect.shrink(12.0), "music", web::on_accent());
-        }
+        crate::ui::paint_logo(ui, rect);
         ui.add_space(10.0);
         ui.label(RichText::new(title).font(theme::display(24.0)).color(web::text()));
         ui.add_space(4.0);
@@ -345,7 +335,7 @@ fn pair_step(app: &mut App, ui: &mut Ui) {
         app,
         ui,
         "Pair this computer",
-        "On the server's web page, signed in, open Settings → Apps → Pair a phone. \
+        "On the server, signed in, open Settings → Apps → Pair a phone. \
          Type the 8-character code here, or paste the whole pairing link into the address field.",
     );
     server_caption(app, ui);

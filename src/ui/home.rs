@@ -24,6 +24,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 .fill(crate::theme::web::surface())
                 .stroke(egui::Stroke::new(1.0, crate::theme::web::line2()))
                 .corner_radius(egui::CornerRadius::same(18))
+                .shadow(crate::theme::web::shadow_cover())
                 .inner_margin(egui::Margin::same(28))
                 .show(ui, |ui| {
                     ui.label(
@@ -90,25 +91,35 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                         } else {
                             crate::theme::web::accent()
                         };
+                        ui.painter().add(egui::Shape::Rect(
+                            crate::theme::web::shadow_accent().as_shape(rect, egui::CornerRadius::same(14)),
+                        ));
                         ui.painter().rect_filled(rect, egui::CornerRadius::same(14), bg);
                         if resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        let text_w = 78.0;
-                        let group_w = 16.0 + 8.0 + text_w;
+                        crate::app_mcp::element(ui, "button", label, rect, true, false);
+                        let fg = crate::theme::web::on_accent();
+                        let galley = ui.painter().layout_no_wrap(
+                            label.to_string(),
+                            crate::theme::semibold(15.0),
+                            fg,
+                        );
+                        let gap = 8.0;
+                        let group_w = 16.0 + gap + galley.size().x;
                         let gx = rect.center().x - group_w / 2.0;
                         let ic_rect = egui::Rect::from_center_size(
                             egui::pos2(gx + 8.0, rect.center().y),
                             egui::vec2(16.0, 16.0),
                         );
-                        ui.put(ic_rect, icon(btn_icon).size(16.0).color(crate::theme::web::on_accent()));
-                        ui.painter().text(
-                            egui::pos2(gx + 16.0 + 8.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            label,
-                            crate::theme::semibold(15.0),
-                            crate::theme::web::on_accent(),
+                        ui.put(ic_rect, icon(btn_icon).size(16.0).color(fg));
+                        let text_pos = egui::pos2(
+                            gx + 16.0 + gap,
+                            rect.center().y - galley.size().y / 2.0,
                         );
+                        let text_rect = egui::Rect::from_min_size(text_pos, galley.size());
+                        ui.painter().galley(text_pos, galley, fg);
+                        crate::app_mcp::text(ui, "button_text", label, text_rect);
                         if resp.clicked() {
                             go_search = true;
                         }
@@ -151,15 +162,21 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 )
             };
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.add(icon(status_icon).size(20.0).color(status_color));
                 ui.label(RichText::new(status_text).size(14.0).color(m3(ui.ctx(), ColorRole::OnSurfaceVariant)));
             });
             ui.add_space(4.0);
 
             if app.tracks.is_empty() && app.syncing_initial {
-                ui.add_space(24.0);
-                ui.add(egui_material3::MaterialProgress::linear().indeterminate(true));
-                ui.label("Loading your library from the server…");
+                ui.add_space(18.0);
+                let w = ui.available_width();
+                crate::ui::skeleton_rect(ui, egui::vec2((w * 0.22).clamp(120.0, 240.0), 20.0), 6);
+                ui.add_space(14.0);
+                crate::ui::skeleton_card_grid(ui, 5, 150.0, 150.0, false, 2);
+                crate::ui::skeleton_rect(ui, egui::vec2((w * 0.18).clamp(100.0, 200.0), 20.0), 6);
+                ui.add_space(14.0);
+                crate::ui::skeleton_card_grid(ui, 5, 150.0, 150.0, true, 2);
                 return;
             }
             if app.tracks.is_empty() && !app.syncing {
@@ -310,9 +327,27 @@ fn recent_card(app: &App, r: &RecentContext) -> (String, &'static str, Option<St
         PlaybackContextType::Songs => r
             .cover_track_id
             .clone()
-            .or_else(|| app.derived.sorted_tracks.iter().find(|t| t.has_cover).map(|t| t.id.clone()))
-            .map(|id| format!("track:{id}")),
-        _ => r.cover_track_id.as_ref().map(|id| format!("track:{id}")),
+            .map(|id| format!("track:{id}"))
+            .or_else(|| {
+                app.derived
+                    .sorted_tracks
+                    .iter()
+                    .find_map(|t| app.cover_key_for_track(t))
+            }),
+        PlaybackContextType::Album => app
+            .albums
+            .iter()
+            .find(|a| a.id == r.ref_id)
+            .and_then(|a| a.cover_track_id())
+            .map(|id| format!("track:{id}"))
+            .or_else(|| r.cover_track_id.as_ref().map(|id| format!("track:{id}"))),
+        PlaybackContextType::Artist => app
+            .artists
+            .iter()
+            .find(|a| a.id == r.ref_id || a.name.eq_ignore_ascii_case(&r.title))
+            .and_then(|a| a.cover_track_id())
+            .map(|id| format!("track:{id}"))
+            .or_else(|| r.cover_track_id.as_ref().map(|id| format!("track:{id}"))),
     };
     (title, placeholder, key)
 }
@@ -393,11 +428,15 @@ pub fn playlist_card(app: &mut App, ui: &mut Ui, playlist: &Playlist, size: f32)
     }
     let key = app.playlist_cover_key(playlist);
     let owner = playlist.owner.trim();
-    let sub = if !app.playlist_is_own(playlist) && !owner.is_empty() {
+    let mut sub = if !app.playlist_is_own(playlist) && !owner.is_empty() {
         format!("by {} · {} songs", owner, app.playlist_display_count(playlist))
     } else {
         format!("{} songs", app.playlist_display_count(playlist))
     };
+    if let Some(w) = app.playlist_monitor_watch(playlist) {
+        let enabled = w.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        sub.push_str(if enabled { " · Monitored" } else { " · Monitoring paused" });
+    }
     let _ = PLAYLIST_CARD_H;
     if cover_shelf_card(
         app,

@@ -20,6 +20,7 @@ fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(t::surface())
         .stroke(Stroke::new(1.0, t::line2()))
+        .shadow(t::shadow_cover())
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::same(18))
         .show(ui, |ui| {
@@ -363,7 +364,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             ui.add_space(18.0);
 
             if app.podcasts.loading && app.podcasts.shows.is_empty() {
-                ui.label(RichText::new("Loading podcasts…").size(13.5).color(t::muted()));
+                crate::ui::skeleton_card_grid(ui, 8, 150.0, 150.0, false, 2);
             } else if let Some(err) = &app.podcasts.error {
                 if app.podcasts.shows.is_empty() {
                     ui.label(RichText::new(format!("Could not load podcasts: {err}")).size(13.5).color(t::muted()));
@@ -647,7 +648,7 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
             ui.add_space(18.0);
 
             if app.podcasts.detail_loading && episodes.is_empty() {
-                ui.label(RichText::new("Loading episodes…").size(14.0).color(t::muted()));
+                crate::ui::skeleton_track_rows(ui, 6);
                 return;
             }
             if episodes.is_empty() {
@@ -687,6 +688,9 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                     child.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if downloaded {
+                    child.painter().add(egui::Shape::Rect(
+                        t::shadow_accent().as_shape(btn_rect, egui::CornerRadius::same(255)),
+                    ));
                     child.painter().circle_filled(btn_rect.center(), 20.0, t::accent());
                     let ic = if is_playing { "pause" } else { "play_arrow" };
                     crate::ui::icons::paint_icon(
@@ -769,7 +773,6 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                                     .label("Remove download")
                                     .icon_color(t::muted()),
                             )
-                            .on_hover_text("Remove download")
                             .clicked()
                         {
                             action_remove = Some(ep_id);
@@ -781,7 +784,6 @@ pub fn show_page(app: &mut App, ui: &mut Ui, id: i64) {
                                 .label(if played { "Mark unplayed" } else { "Mark played" })
                                 .icon_color(if played { t::accent() } else { t::muted() }),
                         )
-                        .on_hover_text(if played { "Mark unplayed" } else { "Mark played" })
                         .clicked()
                     {
                         action_played = Some((ep_id, !played));

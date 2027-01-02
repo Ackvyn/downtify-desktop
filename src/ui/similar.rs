@@ -87,6 +87,7 @@ fn empty_state(ui: &mut Ui, icon_name: &str, title: &str, body: &str, retry: boo
     egui::Frame::new()
         .fill(t::surface())
         .stroke(Stroke::new(1.0, t::line2()))
+        .shadow(t::shadow_cover())
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(Margin::symmetric(24, 28))
         .show(ui, |ui| {
@@ -199,7 +200,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
     ui.add_space(20.0);
 
-    if app.similar_loading {
+    if app.similar_loading && app.similar_result.is_none() {
         skeleton_rows(ui);
         return;
     }
@@ -250,20 +251,33 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
 
     // Empty page: two hint cards, like the web app.
-    ui.columns(2, |cols| {
-        tip_card(
-            &mut cols[0],
+    let tips = [
+        (
             "auto_awesome",
             t::accent(),
             "Start from one track",
             "Type the artist or the track — YouTube answers with what plays next after it.",
-        );
-        tip_card(
-            &mut cols[1],
+        ),
+        (
             "download",
-            egui::Color32::from_rgb(0x7c, 0xd3, 0xff),
+            if t::is_light() { egui::Color32::from_rgb(0x0b, 0x5c, 0x8a) } else { egui::Color32::from_rgb(0x7c, 0xd3, 0xff) },
             "Hear it all",
             "Every row plays in full in the player; download the ones you like.",
-        );
+        ),
+    ];
+    let gap = 16.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        let w = ((ui.available_width() - gap) / 2.0).max(140.0);
+        for (icon_name, accent, title, body) in tips {
+            ui.allocate_ui_with_layout(
+                egui::vec2(w, 158.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(w);
+                    tip_card(ui, icon_name, accent, title, body);
+                },
+            );
+        }
     });
 }

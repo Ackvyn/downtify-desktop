@@ -103,7 +103,7 @@ pub struct WebIcon {
 
 /// Like `egui_material3::icon`, but with the web app's icons.
 pub fn icon(name: &str) -> WebIcon {
-    WebIcon { name: name.to_string(), size: 18.0, color: Color32::WHITE }
+    WebIcon { name: name.to_string(), size: 18.0, color: crate::theme::web::text() }
 }
 
 impl WebIcon {

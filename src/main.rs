@@ -1,8 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod app_mcp;
 mod cache;
 mod local;
+mod media_controls;
 mod model;
 mod network;
 mod oidc;
@@ -43,12 +45,18 @@ impl eframe::App for DowntifyApp {
         self.app.last_frame = now;
         let frame_start = Instant::now();
 
+        app_mcp::sync_server(
+            self.app.store.settings.mcp_server_enabled,
+            self.app.store.settings.mcp_server_port,
+        );
         self.app.handle_messages(&ctx);
         self.app.apply_theme_if_needed(&ctx);
         self.app.tick_playback(&ctx, dt_ms.clamp(0.0, 500.0));
         self.app.tick_sync(&ctx);
         self.app.tick_queue(&ctx);
+        app_mcp::begin_frame(&mut self.app, &ctx);
         ui::show(&mut self.app, ui);
+        app_mcp::end_frame(&self.app, &ctx);
 
         if self.stats.on {
             let ms = frame_start.elapsed().as_secs_f64() * 1000.0;
@@ -83,6 +91,10 @@ impl eframe::App for DowntifyApp {
             ctx.request_repaint_after(wait.max(Duration::from_millis(250)));
         }
     }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        app_mcp::raw_input_hook(ctx, raw_input);
+    }
 }
 
 /// Window and taskbar icon, decoded from the packaged 512 px app icon.
@@ -100,6 +112,10 @@ fn app_icon() -> Option<std::sync::Arc<egui::IconData>> {
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = update::run_helper_from_args(&args) {
+        std::process::exit(code);
+    }
+    update::cleanup_update_temp();
     if args.get(1).map(|s| s.as_str()) == Some("--oidc-browser") {
         let base_url = args.get(2).map(|s| s.as_str()).unwrap_or("");
         oidc::run_browser(base_url);

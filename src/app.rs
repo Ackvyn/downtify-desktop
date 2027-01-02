@@ -1,5 +1,5 @@
-//! Application state, background tasks and actions — the Rust port of the ViewModels,
-//! repositories and `PlayerController` wiring from the Android app.
+//! Application state, background tasks and actions for the desktop client,
+//! modeled on the Downtify web UI.
 
 use crate::model::*;
 use crate::network::{self, Api, AuthStatus, Http, PairResult, ProbeResult, ServerProbe, Session};
@@ -23,7 +23,6 @@ pub enum Route {
     Search,
     Library,
     Settings,
-    About,
     Album(String),
     Artist(String),
     Playlist(String),
@@ -50,10 +49,32 @@ pub enum SettingsSection {
     General,
     Desktop,
     Account,
+    Apps,
+    Sources,
+    Files,
+    Tags,
+    Navidrome,
+    Library,
+    Users,
     Server,
     Developer,
     Updates,
     About,
+}
+
+impl SettingsSection {
+    pub fn is_admin(self) -> bool {
+        matches!(
+            self,
+            SettingsSection::Sources
+                | SettingsSection::Files
+                | SettingsSection::Tags
+                | SettingsSection::Navidrome
+                | SettingsSection::Library
+                | SettingsSection::Users
+                | SettingsSection::Server
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,16 +83,24 @@ pub enum NowPlayingTab {
     Karaoke,
     Queue,
     Details,
+    Equalizer,
 }
 
 impl NowPlayingTab {
-    pub const ALL: [NowPlayingTab; 4] = [NowPlayingTab::Lyrics, NowPlayingTab::Karaoke, NowPlayingTab::Queue, NowPlayingTab::Details];
+    pub const ALL: [NowPlayingTab; 5] = [
+        NowPlayingTab::Lyrics,
+        NowPlayingTab::Karaoke,
+        NowPlayingTab::Queue,
+        NowPlayingTab::Details,
+        NowPlayingTab::Equalizer,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             NowPlayingTab::Lyrics => "Lyrics",
             NowPlayingTab::Karaoke => "Karaoke",
             NowPlayingTab::Queue => "Up next",
             NowPlayingTab::Details => "Details",
+            NowPlayingTab::Equalizer => "Equalizer",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -80,8 +109,17 @@ impl NowPlayingTab {
             NowPlayingTab::Karaoke => "mic-vocal",
             NowPlayingTab::Queue => "queue_music",
             NowPlayingTab::Details => "info",
+            NowPlayingTab::Equalizer => "equalizer",
         }
     }
+}
+
+/// How much of a Deezer album is already in the library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlbumCheck {
+    Missing,
+    Partial { have: usize, total: usize },
+    Complete,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,7 +226,7 @@ impl ConnectState {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ServerCatalog {
     pub songs: Vec<RemoteSong>,
     pub albums: Vec<RemoteAlbum>,
@@ -204,6 +242,53 @@ pub struct RemoteArtistView {
     pub data: Option<Arc<RemoteArtistPage>>,
     pub tab: usize,
     pub loaded_at: Option<Instant>,
+    /// Saved server profile (bio, facts, social links).
+    pub profile: Option<ArtistProfile>,
+    /// Saved server photo and banner.
+    pub art: Option<ArtistArt>,
+    /// A profile request is in flight.
+    pub profile_loading: bool,
+    /// A profile request was already started for this page.
+    pub profile_requested: bool,
+    /// Id of the server artist watch for this artist, when watched.
+    pub watch_id: Option<i64>,
+    /// The watched-artist check was started for this page.
+    pub watch_checked: bool,
+    /// A watch add or stop request is in flight.
+    pub watch_busy: bool,
+    /// Profile fetched directly on this computer while the server seeds it.
+    pub client_profile: Option<ArtistProfile>,
+    /// Photo fetched directly on this computer, shown until the server saves one.
+    pub client_photo: Option<String>,
+    /// Banner fetched directly on this computer, shown until the server saves one.
+    pub client_banner: Option<String>,
+}
+
+/// Open artist edit dialog: photo/banner picker, bio editor and social links.
+pub struct ArtistEditState {
+    pub name: String,
+    pub tab: usize,
+    pub art: ArtistArt,
+    pub profile: ArtistProfile,
+    pub search: String,
+    pub candidates: Vec<ArtistArtCandidate>,
+    pub searching: bool,
+    pub busy: bool,
+    pub bio_draft: String,
+    pub social: Vec<(String, String)>,
+    pub upload_path: String,
+    pub show_upload: bool,
+    pub message: Option<String>,
+    pub error: Option<String>,
+    /// Start an online replacement search as soon as the modal draws.
+    pub auto_search: bool,
+    /// Cached results per art tab (0 = photo, 1 = banner), kept while the
+    /// modal is open so switching tabs does not search again.
+    pub cached_results: [Option<Vec<ArtistArtCandidate>>; 2],
+    /// Cached search text per art tab.
+    pub queries: [String; 2],
+    /// A search request is in flight for each art tab.
+    pub requesting: [bool; 2],
 }
 
 pub struct RemoteAlbumView {
@@ -257,6 +342,7 @@ pub struct StatsState {
     pub days: u32,
     pub data: Option<Value>,
     pub loading: bool,
+    pub cache_loading: bool,
     pub error: Option<String>,
     pub from_cache: bool,
     pub clearing: bool,
@@ -269,6 +355,7 @@ impl Default for StatsState {
             days: 30,
             data: None,
             loading: false,
+            cache_loading: false,
             error: None,
             from_cache: false,
             clearing: false,
@@ -282,6 +369,7 @@ pub struct YearRecapState {
     pub year: Option<i32>,
     pub data: Option<Value>,
     pub loading: bool,
+    pub cache_loading: bool,
     pub error: Option<String>,
     pub from_cache: bool,
     pub share_open: bool,
@@ -301,6 +389,7 @@ impl Default for YearRecapState {
             year: None,
             data: None,
             loading: false,
+            cache_loading: false,
             error: None,
             from_cache: false,
             share_open: false,
@@ -448,6 +537,11 @@ pub struct LibraryKeys {
     songs: HashMap<String, Vec<String>>,
     albums: HashMap<String, Vec<String>>,
     artists: HashSet<String>,
+    /// Track indices by normalized title key, so a remote song only checks
+    /// a few local tracks instead of scanning the whole library.
+    track_titles: HashMap<String, Vec<usize>>,
+    /// Normalized title and artist for each track, in library order.
+    track_norms: Vec<(String, String)>,
 }
 
 impl LibraryKeys {
@@ -470,21 +564,79 @@ impl LibraryKeys {
                 }
             }
             let n = TextSearch::normalize(cut);
+            let clean = Self::strip_topic_name(&n).to_string();
             if !n.is_empty() && !parts.contains(&n) {
                 parts.push(n);
+            }
+            if !clean.is_empty() && !parts.contains(&clean) {
+                parts.push(clean);
             }
         }
         parts
     }
 
-    fn artist_names_match(stored: &[String], remote: &[String]) -> bool {
-        remote.iter().any(|r| stored.iter().any(|l| l == r))
+    /// YouTube auto-generated artist names often end in " - Topic".
+    fn strip_topic_name(norm: &str) -> &str {
+        norm.trim().strip_suffix(" - topic").unwrap_or(norm.trim())
     }
 
-    /// True when the song is already in the library.
-    pub fn has_song(&self, song: &RemoteSong) -> bool {
-        let title = TextSearch::normalize(&song.title);
-        let mut remote = vec![TextSearch::normalize(&song.artist())];
+    pub fn match_artist(text: &str) -> String {
+        let n = TextSearch::normalize(text);
+        Self::strip_topic_name(&n).trim().to_string()
+    }
+
+    /// Remove common video suffix notes from a normalized title.
+    fn clean_title_key(norm: &str) -> String {
+        let mut out = String::new();
+        let mut buf = String::new();
+        let mut depth = 0usize;
+        for c in norm.chars() {
+            if c == '(' || c == '[' {
+                if depth == 0 {
+                    buf.clear();
+                } else {
+                    buf.push(c);
+                }
+                depth += 1;
+            } else if (c == ')' || c == ']') && depth > 0 {
+                depth -= 1;
+                if depth == 0 {
+                    let lower = buf.to_lowercase();
+                    let noise = ["official", "lyric", "audio", "video", "visualizer"];
+                    if !noise.iter().any(|w| lower.contains(w)) {
+                        out.push('(');
+                        out.push_str(&buf);
+                        out.push(')');
+                    }
+                    buf.clear();
+                } else {
+                    buf.push(c);
+                }
+            } else if depth > 0 {
+                buf.push(c);
+            } else {
+                out.push(c);
+            }
+        }
+        out.trim().to_string()
+    }
+
+    pub fn match_title(text: &str) -> String {
+        Self::clean_title_key(&TextSearch::normalize(text))
+    }
+
+    pub fn song_title_keys(title: &str) -> Vec<String> {
+        let raw = TextSearch::normalize(title);
+        let clean = Self::clean_title_key(&raw);
+        if !clean.is_empty() && clean != raw {
+            vec![raw, clean]
+        } else {
+            vec![raw]
+        }
+    }
+
+    fn remote_artist_names(song: &RemoteSong) -> Vec<String> {
+        let mut remote = vec![Self::match_artist(&song.artist())];
         for a in &song.artists {
             for part in Self::split_artists(a) {
                 if !part.is_empty() && !remote.contains(&part) {
@@ -492,10 +644,43 @@ impl LibraryKeys {
                 }
             }
         }
-        self.songs
-            .get(&title)
-            .map(|stored| Self::artist_names_match(stored, &remote))
-            .unwrap_or(false)
+        remote.retain(|s| !s.is_empty());
+        remote
+    }
+
+    fn artist_names_match(stored: &[String], remote: &[String]) -> bool {
+        remote.iter().any(|r| stored.iter().any(|l| l == r))
+    }
+
+    /// True when this library track is the same song as the remote row.
+    pub fn track_matches_song(track: &Track, song: &RemoteSong) -> bool {
+        let stored_titles = Self::song_title_keys(&track.display_title());
+        let wanted_titles = Self::song_title_keys(&song.title);
+        if !wanted_titles.iter().any(|w| stored_titles.iter().any(|s| s == w)) {
+            return false;
+        }
+        let mut stored: Vec<String> = Vec::new();
+        for name in std::iter::once(track.display_artist()).chain(track.artists.iter().cloned()) {
+            for part in Self::split_artists(&name) {
+                if !part.is_empty() && !stored.contains(&part) {
+                    stored.push(part);
+                }
+            }
+        }
+        let remote = Self::remote_artist_names(song);
+        Self::artist_names_match(&stored, &remote)
+    }
+
+    /// True when the song is already in the library.
+    pub fn has_song(&self, song: &RemoteSong) -> bool {
+        let titles = Self::song_title_keys(&song.title);
+        let remote = Self::remote_artist_names(song);
+        titles.iter().any(|title| {
+            self.songs
+                .get(title)
+                .map(|stored| Self::artist_names_match(stored, &remote))
+                .unwrap_or(false)
+        })
     }
 
     /// True when the artist name is already in the library.
@@ -567,6 +752,7 @@ pub enum Msg {
     ShareSaved { name: String, visibility: String, result: Result<Vec<Playlist>, String> },
     PlaylistChanged { ok: String, what: &'static str, result: Result<Vec<Playlist>, String> },
     RenameSaved { result: Result<Vec<Playlist>, String> },
+    MediaControl(souvlaki::MediaControlEvent),
     PlaylistLocalDone { id: u64, title: String, result: Result<(Vec<LocalTrack>, String), String> },
     LocalOrganized(Result<String, String>),
     ConnectProbe(Result<ConnectProbe, ProbErr>),
@@ -581,24 +767,43 @@ pub enum Msg {
         playlists: Vec<Playlist>,
         likes: Vec<String>,
         server_info: Option<ServerInfo>,
+        watches: Vec<Value>,
         error: Option<String>,
     },
     LikesUpdated(Vec<String>),
     ServerSearch { query: String, generation: u64, result: Result<Arc<ServerCatalog>, String> },
+    ServerSearchPartial { query: String, generation: u64, result: ServerCatalog },
     LinkResolved { url: String, generation: u64, result: Result<ResolvedLink, String> },
     Lyrics { track_id: String, lyrics: Lyrics },
-    Cover { key: String, result: Result<(Vec<u8>, u32, u32), ()> },
+    Cover { key: String, result: Result<(Vec<u8>, u32, u32, Option<crate::ui::palette::CoverPalette>), ()> },
     CoverUpgraded { track_id: String, url: String },
     DownloadQueued(Result<(), String>),
     ServerQueue(Result<Vec<ServerJob>, String>),
+    ServerQueueState(Result<Value, String>),
     ServerTracksQueued { keys: Vec<String>, title: String, result: Result<usize, String> },
     Chart(Result<ChartPage, String>),
     Similar { artist: String, title: String, result: Result<Vec<RemoteSong>, String> },
+    SimilarCached { artist: String, title: String, result: Vec<RemoteSong> },
+    PlaylistSuggestions { name: String, result: Result<Vec<RemoteSong>, String> },
+    PlaylistSuggestionsCached { name: String, for_version: u64, songs: Vec<RemoteSong> },
+    LibraryLookup { generation: u64, requested: Vec<RemoteSong>, result: Result<Vec<Track>, String> },
+    QueueSuggestions { generation: u64, result: Result<Vec<RemoteSong>, String> },
     RemoteArtist { key: String, result: Result<RemoteArtistPage, String> },
+    RemoteArtistCached { key: String, page: RemoteArtistPage },
+    ArtistProfileLoaded { key: String, result: Result<(ArtistProfile, ArtistArt), String>, seeding: bool },
+    ArtistClientProfile { key: String, result: Option<crate::network::artist_client::ClientFetch> },
+    ArtistArtCandidates { kind: String, result: Result<Vec<ArtistArtCandidate>, String> },
+    ArtistBioPreview { result: Result<String, String> },
+    ArtistEditFinished { result: Result<(ArtistProfile, ArtistArt), String>, message: String, toast: bool },
+    ArtistWatchChecked { key: String, result: Result<Option<i64>, String> },
+    ArtistWatchChanged { key: String, watched: bool, result: Result<Option<i64>, String> },
     RemoteAlbum { key: String, result: Result<RemoteAlbumPage, String> },
-    AlbumChecked { key: String, complete: bool },
+    RemoteAlbumCached { key: String, page: RemoteAlbumPage },
+    AlbumChecked { key: String, check: AlbumCheck },
     QueueAction(Result<String, String>),
+    QueueStateAction(Result<Value, String>),
     StreamReady { track_id: String, video_id: String, candidate: Option<crate::player::remote::YoutubeCandidate> },
+    DeezerTrackInfo { track_id: String, info: crate::model::RemoteSong },
     StreamFailed { track_id: String, error: String },
     YoutubePlaylist { name: String, url: String, result: Result<crate::player::remote::YoutubePlaylist, String> },
     LocalScanned { folder: String, result: Result<Vec<LocalTrack>, String> },
@@ -610,7 +815,9 @@ pub enum Msg {
     Username(String),
     ServerInfo(ServerInfo),
     Stats { days: u32, result: Result<Value, String> },
+    StatsCache { seq: u64, days: u32, result: Option<Value> },
     StatsYear { year: i32, result: Result<Value, String> },
+    RecapCache { seq: u64, year: i32, result: Option<Value> },
     RecapArt { year: i32, file: String, result: Option<Vec<u8>> },
     StatsCleared(Result<(), String>),
     DiscoverSearch { query: String, result: Result<(Vec<RemoteSong>, Vec<RemoteAlbum>, Vec<ChartArtist>), String> },
@@ -750,6 +957,23 @@ pub enum PlaylistLocalState {
     NeedsUpdate { missing: usize },
 }
 
+/// Suggested songs under a playlist page, built from its songs.
+#[derive(Default)]
+pub struct PlaylistSuggestionsState {
+    pub loading: bool,
+    pub loaded_at: Option<Instant>,
+    pub error: Option<String>,
+    pub songs: Vec<RemoteSong>,
+    pub for_version: u64,
+    pub appended_serial: u64,
+    /// Swap queued suggestions for this playlist when the new songs load.
+    pub replace_queue: bool,
+    /// Songs already shown for this playlist, so a refresh finds new ones.
+    pub seen: HashSet<String>,
+    /// Counts suggestion reloads to rotate the playlist seed songs.
+    pub refresh_round: u32,
+}
+
 /// Fresh songs and cover of a playlist that is linked to a YouTube playlist.
 pub struct LinkedPlaylistState {
     pub url: String,
@@ -797,16 +1021,26 @@ pub struct App {
     pub search: SearchState,
     pub library_tab: LibraryTab,
     pub covers: HashMap<String, CoverState>,
+    pub cover_palettes: HashMap<String, crate::ui::palette::CoverPalette>,
+    /// Last player cover key that finished loading, so a new song does not
+    /// flash a placeholder while its cover art is still loading.
+    pub player_last_cover_key: Option<String>,
     pub liked_cover_tex: Option<TextureHandle>,
     pub toast: Option<(String, Instant)>,
     pub syncing: bool,
     pub syncing_initial: bool,
+    /// Run one more library sync after the current sync, for a download that
+    /// finished while a sync was already in progress.
+    pub sync_after_queue: bool,
     pub lyrics: Option<(String, Lyrics)>,
     pub lyrics_loading: bool,
+    pub lyrics_cache: HashMap<String, Lyrics>,
+    pub lyrics_attempted: HashSet<String>,
+    pub lyrics_pending: Option<String>,
     pub queue_jobs: Vec<ServerJob>,
     pub last_frame: Instant,
     pub last_audio_token: u64,
-    pub applied_theme: Option<(bool, bool, crate::model::AppFont)>,
+    pub applied_theme: Option<(bool, bool, bool, crate::model::AppFont, String)>,
     pub tx: Sender<Msg>,
     pub rx: Receiver<Msg>,
     pub last_server_search_input: Instant,
@@ -819,19 +1053,35 @@ pub struct App {
     pub derived: Derived,
     pub data_version: u64,
     pub playlist_view: Option<(String, u64, Vec<Track>)>,
-    pub logo: Option<TextureHandle>,
     pub now_playing_tab: NowPlayingTab,
     pub lyrics_adjust: bool,
     pub focus_search: bool,
+    pub shortcuts_dialog: bool,
+    pub pending_g: Option<Instant>,
+    pub last_dark_theme: ThemeMode,
+    pub unmuted_volume: f32,
+    pub playlist_search: String,
+    pub playlist_search_name: String,
+    pub playlist_search_focus: bool,
+    pub playlist_filtered: Vec<Track>,
+    pub media: crate::media_controls::MediaController,
     pub queue_loading: bool,
     pub queue_loaded: bool,
+    pub queue_paused: bool,
+    pub queue_pausing: bool,
+    pub queue_focus: bool,
+    pub queue_memory: String,
+    pub queue_active: u32,
+    pub queue_state_busy: bool,
     pub last_queue_poll: Option<Instant>,
     pub chart: Option<ChartPage>,
     pub chart_loading: bool,
     pub chart_error: Option<String>,
     pub chart_tab: usize,
     pub stats: StatsState,
+    pub stats_cache_seq: u64,
     pub recap: YearRecapState,
+    pub recap_cache_seq: u64,
     pub update: UpdateState,
     pub discover: DiscoverState,
     pub podcasts: PodcastsState,
@@ -848,12 +1098,22 @@ pub struct App {
     pub search_cache: Option<(String, SearchFilter, u64, Arc<LocalSearchResults>)>,
     pub search_index: Option<(u64, SearchIndex)>,
     pub settings_section: SettingsSection,
+    /// Admin-only preview: show Settings as a regular user would see them.
+    pub settings_preview_user: bool,
     pub account: AccountState,
     pub server_settings: ServerSettingsState,
     pub remote_artist: Option<RemoteArtistView>,
+    /// Recent artist pages kept in memory so tabs and back navigation are instant.
+    pub remote_artist_cache: HashMap<String, RemoteArtistView>,
+    pub artist_edit: Option<ArtistEditState>,
     pub remote_album: Option<RemoteAlbumView>,
-    pub library_keys: Option<(u64, LibraryKeys)>,
-    pub album_checks: HashMap<String, bool>,
+    pub library_keys: Option<(u64, Arc<LibraryKeys>)>,
+    /// Server library matches for remote songs, keyed by song title and artist.
+    pub library_lookup: HashMap<String, Option<Track>>,
+    pub library_lookup_loading: bool,
+    pub library_lookup_generation: u64,
+    pub library_lookup_version: u64,
+    pub album_checks: HashMap<String, AlbumCheck>,
     pub album_checks_pending: HashSet<String>,
     pub local_tracks: Vec<LocalTrack>,
     pub local_scanning: bool,
@@ -874,8 +1134,26 @@ pub struct App {
     pub youtube_misses: HashSet<String>,
     pub cover_upgrades: HashSet<String>,
     pub linked_playlists: HashMap<String, LinkedPlaylistState>,
+    pub monitor_watches: Vec<Value>,
+    pub playlist_suggestions: HashMap<String, PlaylistSuggestionsState>,
+    pub playlist_queue_serial: u64,
+    pub playlist_queue_target: Option<(String, u64)>,
+    pub queue_refill_loading: bool,
+    pub queue_refill_generation: u64,
+    pub queue_refill_seen: HashSet<String>,
+    pub queue_refill_exhausted: bool,
+    /// Playlist name for rows added by the current queue refill.
+    pub queue_refill_source: Option<String>,
     pub share_dialog: Option<ShareDialogState>,
     pub rename_dialog: Option<RenameDialogState>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // Flush the latest library, recents and Discover cache on exit, so
+        // nothing is lost when the window closes during a background save.
+        self.store.save_blocking();
+    }
 }
 
 impl App {
@@ -886,6 +1164,12 @@ impl App {
         let tracks = store.library.as_ref().map(|l| l.tracks.clone()).unwrap_or_default();
         let albums = albums(&tracks);
         let artists = artists(&tracks);
+        let mut discover = DiscoverState::default();
+        if let Some(cache) = store.discover_cache.as_ref() {
+            discover.suggested_artists = cache.suggested_artists.clone();
+            discover.suggested_albums = cache.suggested_albums.clone();
+            discover.suggestions_partial = cache.partial;
+        }
         let (tx, rx) = channel();
         let mut player = Player::default();
         player.volume = store.settings.volume;
@@ -895,6 +1179,7 @@ impl App {
             .enumerate()
             .map(|(i, t)| (t.id.clone(), i))
             .collect();
+        let media = crate::media_controls::MediaController::new(cc, tx.clone());
         let mut app = App {
             http: Http::new(),
             session,
@@ -912,12 +1197,18 @@ impl App {
             search: SearchState::default(),
             library_tab: LibraryTab::Songs,
             covers: HashMap::new(),
+            cover_palettes: HashMap::new(),
+            player_last_cover_key: None,
             liked_cover_tex: None,
             toast: None,
             syncing: false,
             syncing_initial,
+            sync_after_queue: false,
             lyrics: None,
             lyrics_loading: false,
+            lyrics_cache: HashMap::new(),
+            lyrics_attempted: HashSet::new(),
+            lyrics_pending: None,
             queue_jobs: vec![],
             last_frame: Instant::now(),
             last_audio_token: 0,
@@ -934,21 +1225,45 @@ impl App {
             derived: Derived::default(),
             data_version: 1,
             playlist_view: None,
-            logo: None,
             now_playing_tab: NowPlayingTab::Lyrics,
             lyrics_adjust: false,
             focus_search: false,
+            shortcuts_dialog: false,
+            pending_g: None,
+            last_dark_theme: if matches!(store.settings.theme, ThemeMode::Grey) {
+                ThemeMode::Grey
+            } else {
+                ThemeMode::Dark
+            },
+            unmuted_volume: if store.settings.volume > 0.001 {
+                store.settings.volume
+            } else {
+                0.8
+            },
+            playlist_search: String::new(),
+            playlist_search_name: String::new(),
+            playlist_search_focus: false,
+            playlist_filtered: Vec::new(),
+            media,
             queue_loading: false,
             queue_loaded: false,
+            queue_paused: false,
+            queue_pausing: false,
+            queue_focus: false,
+            queue_memory: "normal".to_string(),
+            queue_active: 0,
+            queue_state_busy: false,
             last_queue_poll: None,
             chart: None,
             chart_loading: false,
             chart_error: None,
             chart_tab: 0,
             stats: StatsState::default(),
+            stats_cache_seq: 0,
             recap: YearRecapState::default(),
+            recap_cache_seq: 0,
             update: UpdateState::default(),
-            discover: DiscoverState::default(),
+            discover,
             podcasts: PodcastsState::default(),
             podcast_play_started_ms: 0,
             similar_artist: String::new(),
@@ -961,11 +1276,18 @@ impl App {
             search_cache: None,
             search_index: None,
             settings_section: SettingsSection::General,
+            settings_preview_user: false,
             account: AccountState { playlist_sharing: true, ..Default::default() },
             server_settings: ServerSettingsState::default(),
             remote_artist: None,
+            remote_artist_cache: HashMap::new(),
+            artist_edit: None,
             remote_album: None,
             library_keys: None,
+            library_lookup: HashMap::new(),
+            library_lookup_loading: false,
+            library_lookup_generation: 0,
+            library_lookup_version: 0,
             album_checks: HashMap::new(),
             album_checks_pending: HashSet::new(),
             local_tracks: store.local_tracks.clone(),
@@ -985,23 +1307,30 @@ impl App {
             youtube_misses: store.youtube_misses.clone(),
             cover_upgrades: HashSet::new(),
             linked_playlists: HashMap::new(),
+            monitor_watches: Vec::new(),
+            playlist_suggestions: HashMap::new(),
+            playlist_queue_serial: 0,
+            playlist_queue_target: None,
+            queue_refill_loading: false,
+            queue_refill_generation: 0,
+            queue_refill_seen: HashSet::new(),
+            queue_refill_exhausted: false,
+            queue_refill_source: None,
             share_dialog: None,
             rename_dialog: None,
             store,
         };
         app.app_ctx = Some(cc.egui_ctx.clone());
+        app.audio.set_volume(app.player.volume);
+        app.audio.set_equalizer(&app.store.settings.equalizer);
         app.apply_local_tracks();
         app.rebuild_derived();
         // Material Symbols icons and Roboto from the Material 3 theme crate.
         egui_material3::fonts::install(&cc.egui_ctx);
-        // The Downtify logo, rasterised from the Android app's ic_downtify_logo.xml.
-        if let Ok(img) = image::load_from_memory(include_bytes!("../assets/logo.png")) {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            let image = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
-            app.logo = Some(cc.egui_ctx.load_texture("downtify-logo", image, TextureOptions::LINEAR));
-        }
         app.apply_theme_if_needed(&cc.egui_ctx);
+        if let Some(release) = update::pending_update_release() {
+            app.update.status = UpdateStatus::Installed(release);
+        }
         if app.session.is_some() {
             app.refresh_cache_stats(&cc.egui_ctx);
             if !app.store.settings.local_music_folder.trim().is_empty() {
@@ -1013,14 +1342,20 @@ impl App {
                 app.start_sync(&cc.egui_ctx, false);
                 app.refresh_queue(&cc.egui_ctx, false);
                 app.refresh_username(&cc.egui_ctx);
-                app.load_chart(&cc.egui_ctx);
-                app.load_stats(&cc.egui_ctx, app.stats.days, false);
                 if app.server_info.is_none() {
                     app.refresh_server_info(&cc.egui_ctx);
                 }
             }
         }
+        // Preload the main pages before the user opens them. Stats shows its
+        // saved copy at once when one exists; charts works even without a
+        // server session through Deezer.
+        app.load_chart(&cc.egui_ctx);
+        app.load_stats(&cc.egui_ctx, app.stats.days, false);
         app.refresh_linked_playlists();
+        if !app.artists.is_empty() {
+            app.ensure_discover_suggestions(&cc.egui_ctx);
+        }
         app.maybe_check_updates(&cc.egui_ctx);
         app
     }
@@ -1065,7 +1400,7 @@ impl App {
 
     pub fn is_dark(&self, ctx: &Context) -> bool {
         match self.store.settings.theme {
-            ThemeMode::Dark => true,
+            ThemeMode::Dark | ThemeMode::Grey => true,
             ThemeMode::Light => false,
             ThemeMode::System => ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true),
         }
@@ -1073,18 +1408,20 @@ impl App {
 
     pub fn apply_theme_if_needed(&mut self, ctx: &Context) {
         let dark = match self.store.settings.theme {
-            ThemeMode::Dark => true,
+            ThemeMode::Dark | ThemeMode::Grey => true,
             ThemeMode::Light => false,
             ThemeMode::System => {
                 // Follow the OS preference: egui's dark_mode from the system theme.
                 ctx.system_theme().map(|t| t == egui::Theme::Dark).unwrap_or(true)
             }
         };
-        let amoled = self.store.settings.amoled && dark;
+        let grey = self.store.settings.theme == ThemeMode::Grey;
+        let amoled = self.store.settings.amoled && dark && !grey;
         let font = self.store.settings.font;
-        if self.applied_theme != Some((dark, amoled, font)) {
-            theme::apply(ctx, dark, amoled, font);
-            self.applied_theme = Some((dark, amoled, font));
+        let accent = self.store.settings.accent_color.clone();
+        if self.applied_theme != Some((dark, amoled, grey, font, accent.clone())) {
+            theme::apply(ctx, dark, amoled, grey, font, &accent);
+            self.applied_theme = Some((dark, amoled, grey, font, accent));
         }
     }
 
@@ -1119,7 +1456,10 @@ impl App {
     }
 
     pub fn check_updates(&mut self, ctx: &Context, manual: bool) {
-        if matches!(self.update.status, UpdateStatus::Checking | UpdateStatus::Downloading { .. }) {
+        if matches!(
+            self.update.status,
+            UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installed(_)
+        ) {
             return;
         }
         self.update.status = UpdateStatus::Checking;
@@ -1151,11 +1491,11 @@ impl App {
             UpdateStatus::Available(release) => release.clone(),
             _ => return,
         };
-        let Some(target) = update::running_appimage() else {
-            self.toast("Auto-update works only in the Linux AppImage build. Open the release page instead.");
+        if !update::can_auto_update() {
+            self.toast("Automatic install works in the Windows build and the Linux AppImage build. Open the release page instead.");
             self.update.update_dialog = false;
             return;
-        };
+        }
         self.update.status = UpdateStatus::Downloading {
             release: release.clone(),
             progress: 0.0,
@@ -1163,7 +1503,7 @@ impl App {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = update::download_and_install_appimage(&release, &target, |progress| {
+            let result = update::download_and_install(&release, |progress| {
                 let _ = tx.send(Msg::UpdateProgress(progress));
                 ctx.request_repaint();
             });
@@ -1173,15 +1513,14 @@ impl App {
     }
 
     pub fn restart_for_update(&mut self, ctx: &Context) {
-        if let Some(path) = update::running_appimage() {
-            match update::restart_appimage(&path) {
-                Ok(()) => {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                Err(e) => self.toast(e),
+        match update::restart_after_update() {
+            Ok(true) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-        } else {
-            self.toast("Close and open Downtify again to use the new version.");
+            Ok(false) => {
+                self.toast("Close and open Downtify again to use the new version.");
+            }
+            Err(e) => self.toast(e),
         }
     }
 
@@ -1279,6 +1618,19 @@ impl App {
 
     pub fn has_local(&self, track: &Track) -> bool {
         self.local_path_for_track(&track.id).is_some()
+    }
+
+    /// Cover key for a song row. Songs on the same album all use the album
+    /// cover, even when one file has its own embedded art.
+    pub fn cover_key_for_track(&self, track: &Track) -> Option<String> {
+        if !track.album_id.is_empty() && !track.id.starts_with("remote:") && !track.id.starts_with("local:") {
+            if let Some(album) = self.albums.iter().find(|a| a.id == track.album_id) {
+                if let Some(id) = album.cover_track_id() {
+                    return Some(format!("track:{id}"));
+                }
+            }
+        }
+        crate::ui::track_cover_key(track)
     }
 
     pub fn is_local_only(track: &Track) -> bool {
@@ -1498,6 +1850,96 @@ impl App {
                 .any(|j| Self::local_job_active(j) && j.track_id == track_id)
     }
 
+    /// Finds the server library row for a song that is playing from a remote
+    /// stream row, so the player can tell that it is already on Downtify.
+    pub fn library_match_for_track(&mut self, track: &Track) -> Option<Track> {
+        let rest = track.id.strip_prefix("remote:")?;
+        let artists = if track.artists.is_empty() {
+            vec![track.display_artist()]
+        } else {
+            track.artists.clone()
+        };
+        let song = RemoteSong {
+            id: rest.to_string(),
+            title: track.title.clone(),
+            artists,
+            album: track.album.clone(),
+            cover_url: track.cover_url.clone(),
+            duration_seconds: track.duration.round() as i32,
+            url: String::new(),
+            source: crate::model::CatalogSource::Other,
+            preview_url: String::new(),
+            year: track.year.clone(),
+            raw: String::new(),
+            artist_id: track.artist_id.clone(),
+            album_id: track.album_id.clone(),
+        };
+        self.local_track_match(&song)
+    }
+
+    /// Status of a matching job in the server download queue for a remote track.
+    pub fn server_download_status(&self, track: &Track, video_id: Option<&str>) -> Option<ServerJobStatus> {
+        let remote_id = track.id.strip_prefix("remote:")?;
+        let linked = self.youtube_links.get(&track.id).map(String::as_str).unwrap_or("");
+        let videos = [
+            track.video_id.trim(),
+            track.youtube_id.trim(),
+            video_id.unwrap_or("").trim(),
+            linked.trim(),
+        ];
+        let title_keys = LibraryKeys::song_title_keys(&track.display_title());
+        let artist_key = LibraryKeys::match_artist(&track.display_artist());
+        let matches = |job: &ServerJob| -> bool {
+            let id = job.song_id.trim();
+            if !id.is_empty()
+                && (id == remote_id || videos.iter().any(|v| !v.is_empty() && *v == id))
+            {
+                return true;
+            }
+            if title_keys.is_empty() {
+                return false;
+            }
+            let job_keys = LibraryKeys::song_title_keys(&job.title);
+            let title_ok = title_keys
+                .iter()
+                .any(|k| !k.is_empty() && job_keys.iter().any(|j| j == k));
+            if !title_ok {
+                return false;
+            }
+            if artist_key.is_empty() || job.artist.trim().is_empty() {
+                return true;
+            }
+            let job_artist = LibraryKeys::match_artist(&job.artist);
+            !job_artist.is_empty()
+                && (job_artist == artist_key
+                    || job_artist.contains(&artist_key)
+                    || artist_key.contains(&job_artist))
+        };
+        let mut downloading = false;
+        let mut queued = false;
+        let mut done = false;
+        let mut failed = false;
+        for job in self.queue_jobs.iter().filter(|j| matches(j)) {
+            match job.status {
+                ServerJobStatus::Downloading => downloading = true,
+                ServerJobStatus::Queued => queued = true,
+                ServerJobStatus::Done => done = true,
+                ServerJobStatus::Error => failed = true,
+            }
+        }
+        if downloading {
+            Some(ServerJobStatus::Downloading)
+        } else if queued {
+            Some(ServerJobStatus::Queued)
+        } else if failed {
+            Some(ServerJobStatus::Error)
+        } else if done {
+            Some(ServerJobStatus::Done)
+        } else {
+            None
+        }
+    }
+
     /// Local state of a playlist on its page: downloaded, downloading, or
     /// missing songs that the playlist file does not have yet.
     pub fn playlist_local_state(&self, playlist: &Playlist, tracks: &[Track]) -> PlaylistLocalState {
@@ -1511,18 +1953,20 @@ impl App {
         }
         let folder = PathBuf::from(self.store.settings.local_music_folder.trim());
         let m3u = crate::local::playlist_m3u_file(&folder, &playlist.title());
-        let m3u_exists = m3u.is_file();
-        let m3u_current = m3u_exists && crate::local::m3u_entry_count(&m3u) == tracks.len();
+        if !m3u.is_file() {
+            // A playlist is only local when its playlist file exists. Having a
+            // few of its songs in the music folder does not make it downloaded.
+            return PlaylistLocalState::NotDownloaded;
+        }
+        let m3u_count = crate::local::m3u_entry_count(&m3u);
         let missing = tracks
             .iter()
             .filter(|t| crate::local::find_local_for_track(&self.local_tracks, t).is_none())
             .count();
-        if m3u_current && missing == 0 {
+        if missing == 0 && m3u_count >= tracks.len() {
             PlaylistLocalState::Downloaded
-        } else if m3u_exists || missing < tracks.len() {
-            PlaylistLocalState::NeedsUpdate { missing }
         } else {
-            PlaylistLocalState::NotDownloaded
+            PlaylistLocalState::NeedsUpdate { missing }
         }
     }
 
@@ -1552,9 +1996,18 @@ impl App {
                 return;
             }
         }
+        let pending_id = if !library_track_id.is_empty() {
+            library_track_id.clone()
+        } else {
+            format!("remote:{}", song.id)
+        };
+        if self.is_local_downloading(&pending_id) {
+            self.toast("This song is already downloading.");
+            return;
+        }
         let id = self.push_local_job(title.clone(), artist.clone());
         if let Some(job) = self.local_jobs.iter_mut().find(|j| j.id == id) {
-            job.track_id = library_track_id;
+            job.track_id = pending_id;
         }
         let folder = PathBuf::from(self.store.settings.local_music_folder.trim());
         let http = self.http.clone();
@@ -1564,6 +2017,7 @@ impl App {
             let _ = tx.send(Msg::LocalJobStarted(id));
             ctx.request_repaint();
             let result = (|| -> Result<LocalTrack, String> {
+                let mut song = song;
                 let video = match StreamVideo::video_id_of(&song) {
                     Some(v) => v,
                     None => {
@@ -1571,25 +2025,48 @@ impl App {
                         crate::player::remote::search_video(&query)?
                     }
                 };
+                // Fill thin YouTube details from Deezer when it has this song.
+                if let Some(info) = crate::network::direct::deezer_track_info(
+                    &song.artist(),
+                    &song.title,
+                    song.duration_seconds as f64,
+                ) {
+                    let cover = song.cover_url.trim().to_string();
+                    let youtube_cover = cover.contains("i.ytimg.com") || cover.contains("img.youtube.com");
+                    if song.album.trim().is_empty() && !info.album.trim().is_empty() {
+                        song.album = info.album.clone();
+                    }
+                    if song.artist().trim().is_empty() && !info.artists.is_empty() {
+                        song.artists = info.artists.clone();
+                    }
+                    if (cover.is_empty() || youtube_cover) && !info.cover_url.trim().is_empty() {
+                        song.cover_url = info.cover_url.clone();
+                    }
+                }
                 let base = crate::local::file_base(&song.artist(), &song.title);
                 let dir = crate::local::organized_dir(&folder, &song.artist(), "", &song.album);
                 std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the artist folder: {e}"))?;
-                let path = crate::player::remote::download_audio_to(&video, &dir, &base)?;
-                let mut cover_url = song.cover_url.clone();
-                if cover_url.trim().is_empty() && StreamVideo::is_video_id(&video) {
+                let mut cover_url = song.cover_url.trim().to_string();
+                if cover_url.is_empty() && StreamVideo::is_video_id(&video) {
                     cover_url = format!("https://i.ytimg.com/vi/{video}/hqdefault.jpg");
                 }
-                if !cover_url.trim().is_empty() {
-                    if let Ok(bytes) = http.get_bytes(&cover_url, None) {
-                        crate::local::save_cover_sidecar(&path, &bytes);
-                    }
+                let cover = if cover_url.is_empty() {
+                    None
+                } else {
+                    http.get_bytes(&cover_url, None).ok().filter(|bytes| image::load_from_memory(bytes).is_ok())
+                };
+                // Use the album cover inside the file too, not the video thumbnail.
+                let path = crate::player::remote::download_audio_to(&video, &dir, &base, cover.is_none())?;
+                if let Some(bytes) = cover.as_deref() {
+                    crate::local::save_cover_sidecar(&path, bytes);
+                    crate::local::embed_cover_bytes(&path, bytes);
                 }
                 Ok(crate::local::local_row_from_song(&path, &song, ""))
             })();
             let _ = tx.send(Msg::LocalJobDone { id, result });
             ctx.request_repaint();
         });
-        self.toast(format!("Downloading {title} to this computer…"));
+        self.toast(format!("Downloading {title} locally…"));
     }
 
     /// Downloads a library track into the local folder. It uses the server
@@ -1608,7 +2085,10 @@ impl App {
             self.toast("This song is already downloading.");
             return;
         }
-        let use_server = self.session.is_some() && !self.server_offline;
+        let is_remote = track.id.starts_with("remote:");
+        // YouTube-only stream songs have no server file, so save them with the
+        // local helper even when the server is online.
+        let use_server = !is_remote && self.session.is_some() && !self.server_offline;
         let session = self.session.clone();
         let explicit = self.video_hint_for_track(&track);
         let queries = self.youtube_queries_for_track(&track);
@@ -1622,6 +2102,8 @@ impl App {
         let http = self.http.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        // Use cached library/album art for the local file when the server is down.
+        let cached_cover = self.cached_track_cover_bytes(&track);
         std::thread::spawn(move || {
             let _ = tx.send(Msg::LocalJobStarted(id));
             ctx.request_repaint();
@@ -1633,12 +2115,12 @@ impl App {
                         }
                     }
                 }
-                download_local_track_on_demand(&http, &folder, &track, explicit, &queries)
+                download_local_track_on_demand(&http, &folder, &track, explicit, &queries, cached_cover)
             })();
             let _ = tx.send(Msg::LocalJobDone { id, result });
             ctx.request_repaint();
         });
-        self.toast(format!("Downloading {job_title} to this computer…"));
+        self.toast(format!("Downloading {job_title} locally…"));
     }
 
     /// Queues YouTube-only playlist tracks for download on the server.
@@ -2050,6 +2532,7 @@ impl App {
                 playlists,
                 likes,
                 server_info: fresh_info,
+                watches,
                 error,
             });
             ctx.request_repaint();
@@ -2144,6 +2627,20 @@ impl App {
             let api = Api::new(http, session.base_url.clone(), Some(session.token.clone())).with_web_cookie(&session.web_cookie);
             let result = api.devices().map_err(|e| e.message());
             let _ = tx.send(Msg::AccountAction { what: "devices", result });
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn account_revoke_device(&mut self, ctx: &Context, id: String) {
+        let Some(session) = self.session.clone() else { return };
+        self.account.busy = true;
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let api = Api::new(http, session.base_url.clone(), Some(session.token.clone())).with_web_cookie(&session.web_cookie);
+            let result = api.revoke_device(&id).map_err(|e| e.message());
+            let _ = tx.send(Msg::AccountAction { what: "revoke-device", result });
             ctx.request_repaint();
         });
     }
@@ -2418,6 +2915,7 @@ impl App {
                     playlists: pls,
                     likes: vec![],
                     server_info: None,
+                    watches: vec![],
                     error: None,
                 });
                 ctx.request_repaint();
@@ -2747,7 +3245,7 @@ impl App {
                     }
                     let row = match row_result {
                         Ok(row) => Ok(row),
-                        Err(_) => download_local_track_on_demand(&http, &folder, track, explicit.clone(), queries),
+                        Err(_) => download_local_track_on_demand(&http, &folder, track, explicit.clone(), queries, None),
                     };
                     match row {
                         Ok(row) => {
@@ -3048,6 +3546,37 @@ impl App {
         (own, shared_public, private_other)
     }
 
+    /// Server monitor watch for a playlist, matched by link or normalized name.
+    pub fn playlist_monitor_watch(&self, playlist: &Playlist) -> Option<&Value> {
+        let norm = |s: &str| -> String {
+            s.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(|c| c.to_lowercase())
+                .collect()
+        };
+        let names = [
+            norm(&playlist.name),
+            norm(&playlist.display_name),
+            norm(&playlist.title()),
+        ];
+        self.monitor_watches.iter().find(|w| {
+            let kind = w.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            if kind != "playlist" {
+                return false;
+            }
+            let url = w.get("url").and_then(|v| v.as_str()).unwrap_or("");
+            if !url.is_empty() && !playlist.source_url.trim().is_empty() && url == playlist.source_url.trim() {
+                return true;
+            }
+            let sid = w.get("spotify_id").and_then(|v| v.as_str()).unwrap_or("");
+            if !sid.is_empty() && !playlist.youtube_id.trim().is_empty() && sid == playlist.youtube_id.trim() {
+                return true;
+            }
+            let wn = norm(w.get("name").and_then(|v| v.as_str()).unwrap_or(""));
+            !wn.is_empty() && names.iter().any(|n| !n.is_empty() && *n == wn)
+        })
+    }
+
     /// Number of songs shown for a playlist card: fresh YouTube songs win.
     pub fn playlist_display_count(&self, p: &Playlist) -> usize {
         if let Some(state) = self.linked_playlists.get(&p.name) {
@@ -3102,8 +3631,73 @@ impl App {
         let url_owned = url.to_string();
         let tx = self.tx.clone();
         let ctx = self.app_ctx.clone();
+        let session = if self.store.settings.simulate_server_down || self.server_offline {
+            None
+        } else {
+            self.session.clone()
+        };
+        let http = self.http.clone();
         std::thread::spawn(move || {
-            let result = crate::player::remote::youtube_playlist(&url_owned, 300);
+            let cached = read_page_cache::<crate::player::remote::YoutubePlaylist>("linked_playlist", &url_owned);
+            if let Some(playlist) = cached.clone() {
+                let _ = tx.send(Msg::YoutubePlaylist {
+                    name: name_owned.clone(),
+                    url: url_owned.clone(),
+                    result: Ok(playlist),
+                });
+                if let Some(ctx) = &ctx {
+                    ctx.request_repaint();
+                }
+            }
+            let server_result = session.and_then(|session| {
+                let api = crate::network::Api::new(http, session.base_url.clone(), Some(session.token.clone()))
+                    .with_web_cookie(&session.web_cookie);
+                let link = api.resolve(&url_owned).ok()?;
+                let mut entries = Vec::new();
+                for song in &link.tracks {
+                    let video_id = crate::model::StreamVideo::video_id_of(song).unwrap_or_else(|| song.id.clone());
+                    if !crate::model::StreamVideo::is_video_id(&video_id) {
+                        continue;
+                    }
+                    let thumbnail = if !song.cover_url.trim().is_empty() {
+                        song.cover_url.clone()
+                    } else {
+                        format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")
+                    };
+                    entries.push(crate::player::remote::YoutubePlaylistEntry {
+                        video_id,
+                        title: song.title.clone(),
+                        artist: song.artist(),
+                        duration: song.duration_seconds,
+                        thumbnail,
+                    });
+                }
+                if entries.is_empty() {
+                    return None;
+                }
+                let thumbnail = if link.cover_url.trim().is_empty() {
+                    entries.first().map(|e| e.thumbnail.clone()).unwrap_or_default()
+                } else {
+                    link.cover_url.clone()
+                };
+                Some(Ok(crate::player::remote::YoutubePlaylist {
+                    title: link.name,
+                    uploader: link.subtitle,
+                    thumbnail,
+                    entries,
+                }))
+            });
+            let fetched = server_result.unwrap_or_else(|| crate::player::remote::youtube_playlist(&url_owned, 300));
+            let result = match fetched {
+                Ok(playlist) => {
+                    write_page_cache("linked_playlist", &url_owned, &playlist);
+                    Ok(playlist)
+                }
+                Err(e) => match cached {
+                    Some(playlist) => Ok(playlist),
+                    None => Err(e),
+                },
+            };
             let _ = tx.send(Msg::YoutubePlaylist { name: name_owned, url: url_owned, result });
             if let Some(ctx) = ctx {
                 ctx.request_repaint();
@@ -3139,31 +3733,40 @@ impl App {
                 .filter(|s| s.loaded_at.is_some() && !s.entries.is_empty())
                 .map(|s| s.entries.clone());
             let tracks = if let Some(entries) = linked_entries {
-                let norm = |s: &str| TextSearch::normalize(s);
+                self.ensure_library_keys();
+                let norm = |s: &str| LibraryKeys::match_title(s);
+                let norm_artist = |s: &str| LibraryKeys::match_artist(s);
                 let mut used_ids: HashSet<String> = HashSet::new();
                 let mut result: Vec<Track> = Vec::new();
                 let mut entry_keys: Vec<(String, String)> = Vec::new();
                 for entry in entries {
                     let title_key = norm(&entry.title);
-                    let artist_key = norm(&entry.artist);
+                    let artist_key = norm_artist(&entry.artist);
                     entry_keys.push((artist_key.clone(), title_key.clone()));
-                    let matched = self.tracks.iter().find(|t| {
-                        if t.id.starts_with("remote:") {
-                            return false;
-                        }
-                        let t_title = norm(&t.display_title());
-                        if t_title != title_key && !t_title.contains(&title_key) && !title_key.contains(&t_title) {
-                            return false;
-                        }
-                        let t_artist = norm(&t.display_artist());
-                        let artist_ok = artist_key.is_empty() || t_artist == artist_key || t_artist.contains(&artist_key) || artist_key.contains(&t_artist);
-                        if !artist_ok {
-                            return false;
-                        }
-                        if t.duration > 0.0 && entry.duration > 0 && (t.duration - entry.duration as f64).abs() > 8.0 {
-                            return false;
-                        }
-                        true
+                    let matched: Option<&Track> = self.library_keys.as_ref().and_then(|(_, keys)| {
+                        keys.track_norms.iter().enumerate().find_map(|(index, (t_title, t_artist))| {
+                            let t = self.tracks.get(index)?;
+                            if t.id.starts_with("remote:") || t.id.starts_with("local:") {
+                                return None;
+                            }
+                            if t_title != &title_key && !t_title.contains(&title_key) && !title_key.contains(t_title.as_str()) {
+                                return None;
+                            }
+                            let artist_ok = artist_key.is_empty()
+                                || t_artist == &artist_key
+                                || t_artist.contains(&artist_key)
+                                || artist_key.contains(t_artist.as_str())
+                                || LibraryKeys::split_artists(&t.display_artist())
+                                    .iter()
+                                    .any(|p| p == &artist_key || artist_key.contains(p.as_str()) || p.contains(&artist_key));
+                            if !artist_ok {
+                                return None;
+                            }
+                            if t.duration > 0.0 && entry.duration > 0 && (t.duration - entry.duration as f64).abs() > 8.0 {
+                                return None;
+                            }
+                            Some(t)
+                        })
                     });
                     if let Some(t) = matched {
                         let library_usable = Self::is_local_only(t)
@@ -3216,7 +3819,7 @@ impl App {
                         continue;
                     }
                     let t_title = norm(&t.display_title());
-                    let t_artist = norm(&t.display_artist());
+                    let t_artist = norm_artist(&t.display_artist());
                     let in_entries = entry_keys.iter().any(|(a, ti)| {
                         (t_title == *ti || t_title.contains(ti) || ti.contains(&t_title))
                             && (a.is_empty() || t_artist == *a || t_artist.contains(a) || a.contains(&t_artist))
@@ -3282,6 +3885,9 @@ impl App {
         }
         let start = found.unwrap_or(0);
         self.play_tracks(ctx, tracks, start, context.clone(), shuffle);
+        if context.kind == PlaybackContextType::Playlist {
+            self.start_playlist_queue_suggestions(context.ref_id.clone());
+        }
     }
 
     // ---------- playback ----------
@@ -3467,6 +4073,10 @@ impl App {
         }
         let api = Api::new(self.http.clone(), session.base_url.clone(), Some(session.token.clone()));
         let url = api.stream_url(&item.track.id, self.current_quality());
+        let fresh = self.audio_started_item.as_deref() != Some(item.track.id.as_str());
+        if fresh {
+            self.player.position_ms = 0;
+        }
         self.audio_started_item = Some(item.track.id.clone());
         self.player.audio_base_ms = self.player.position_ms;
         self.player.buffering = true;
@@ -3485,6 +4095,12 @@ impl App {
     }
 
     pub fn tick_playback(&mut self, ctx: &Context, dt_ms: f64) {
+        // Restart audio before ticking so the old song's clock never moves
+        // the new song's position.
+        if self.player.audio_token != self.last_audio_token {
+            self.last_audio_token = self.player.audio_token;
+            self.restart_audio(ctx);
+        }
         let audio_ms = self.audio.playback_elapsed_ms();
         let running = self.audio.is_running();
         let ev = self.player.tick(dt_ms, audio_ms);
@@ -3524,10 +4140,12 @@ impl App {
                 self.player.error = Some("Playback stopped".into());
             }
         }
-        if self.player.audio_token != self.last_audio_token {
-            self.last_audio_token = self.player.audio_token;
-            self.restart_audio(ctx);
+        if let Some(item) = self.player.current() {
+            let track_id = item.track.id.clone();
+            self.load_lyrics(ctx, &track_id);
         }
+        self.maybe_refill_queue(ctx);
+        self.media.sync(&self.player);
     }
 
     fn report_listen(&mut self, ctx: &Context) {
@@ -3554,6 +4172,7 @@ impl App {
         if tracks.is_empty() {
             return;
         }
+        self.reset_queue_refill();
         let items: Vec<QueueItem> = tracks
             .into_iter()
             .map(|track| self.queue_item_for_track(track))
@@ -3567,14 +4186,52 @@ impl App {
     }
 
     /// Builds a queue item with the direct YouTube id and cover when known.
+    /// Library songs use the server (or their local file) first; their saved
+    /// YouTube id is kept only as an offline fallback.
     fn queue_item_for_track(&self, track: Track) -> QueueItem {
-        let video = self.video_hint_for_track(&track);
+        let video = if track.id.starts_with("remote:") {
+            self.video_hint_for_track(&track)
+        } else {
+            None
+        };
         let cover = if track.id.starts_with("remote:") && !track.cover_url.trim().is_empty() {
             Some(track.cover_url.clone())
         } else {
             None
         };
-        QueueItem { track, queued: false, video_id: video, cover_url: cover }
+        QueueItem { track, queued: false, video_id: video, cover_url: cover, suggestion_source: None }
+    }
+
+    /// Builds a queue row for a remote list song. A song already in the
+    /// library uses the library row, so it streams from the server or local
+    /// file instead of going to YouTube.
+    fn queue_item_from_remote(
+        &mut self,
+        song: &RemoteSong,
+        suggestion_source: Option<&str>,
+        queued: bool,
+    ) -> QueueItem {
+        if let Some(library_track) = self.library_match_for_song(song) {
+            return QueueItem {
+                track: library_track,
+                queued,
+                video_id: None,
+                cover_url: None,
+                suggestion_source: suggestion_source.map(str::to_string),
+            };
+        }
+        let video = StreamVideo::video_id_of(song);
+        QueueItem {
+            track: remote_to_track(song),
+            queued,
+            video_id: video,
+            cover_url: if song.cover_url.trim().is_empty() {
+                None
+            } else {
+                Some(song.cover_url.clone())
+            },
+            suggestion_source: suggestion_source.map(str::to_string),
+        }
     }
 
     /// A direct YouTube video id known for a track, if any.
@@ -3648,19 +4305,21 @@ impl App {
     }
 
     pub fn add_to_queue_track(&mut self, track: Track) {
-        let video = self.video_hint_for_track(&track);
-        let cover = if track.id.starts_with("remote:") && !track.cover_url.trim().is_empty() {
+        let remote = track.id.starts_with("remote:");
+        // Library songs use the server (or local file) first. YouTube is only
+        // resolved when the server is offline or the song is unavailable.
+        let video = if remote { self.video_hint_for_track(&track) } else { None };
+        let cover = if remote && !track.cover_url.trim().is_empty() {
             Some(track.cover_url.clone())
         } else {
             None
         };
-        let needs_youtube = track.id.starts_with("remote:") || self.track_has_media_code(&track);
         self.player.add_to_queue(track);
         if let Some(last) = self.player.items.last_mut() {
             last.video_id = video;
             last.cover_url = cover;
         }
-        if needs_youtube {
+        if remote {
             let missing = self
                 .player
                 .items
@@ -3676,19 +4335,19 @@ impl App {
     }
 
     pub fn play_next_track(&mut self, track: Track) {
-        let video = self.video_hint_for_track(&track);
-        let cover = if track.id.starts_with("remote:") && !track.cover_url.trim().is_empty() {
+        let remote = track.id.starts_with("remote:");
+        let video = if remote { self.video_hint_for_track(&track) } else { None };
+        let cover = if remote && !track.cover_url.trim().is_empty() {
             Some(track.cover_url.clone())
         } else {
             None
         };
-        let needs_youtube = track.id.starts_with("remote:") || self.track_has_media_code(&track);
         self.player.play_next(track);
         if let Some(last) = self.player.items.last_mut() {
             last.video_id = video;
             last.cover_url = cover;
         }
-        if needs_youtube {
+        if remote {
             let missing = self
                 .player
                 .items
@@ -3715,6 +4374,11 @@ impl App {
                 .iter()
                 .find(|p| p.name == context.ref_id)
                 .and_then(|p| self.playlist_cover_track(p)),
+            PlaybackContextType::Artist => self
+                .artists
+                .iter()
+                .find(|a| a.id == context.ref_id || a.name.eq_ignore_ascii_case(&context.title))
+                .and_then(|a| a.cover_track_id()),
             _ => None,
         }
     }
@@ -3827,26 +4491,46 @@ impl App {
     }
 
     pub fn play_remote(&mut self, ctx: &Context, songs: Vec<RemoteSong>, index: usize) {
+        self.play_remote_with_source(ctx, songs, index, None);
+    }
+
+    /// Plays a playlist suggestion list and marks the rows as suggestions of
+    /// that playlist, so a suggestion refresh can swap the unplayed rows.
+    pub fn play_remote_suggestions(
+        &mut self,
+        ctx: &Context,
+        songs: Vec<RemoteSong>,
+        index: usize,
+        playlist_name: &str,
+    ) {
+        self.play_remote_with_source(ctx, songs, index, Some(playlist_name));
+    }
+
+    fn play_remote_with_source(
+        &mut self,
+        ctx: &Context,
+        songs: Vec<RemoteSong>,
+        index: usize,
+        suggestion_source: Option<&str>,
+    ) {
         if songs.is_empty() {
             return;
         }
         let index = index.min(songs.len() - 1);
+        self.reset_queue_refill();
         let items: Vec<QueueItem> = songs
             .iter()
-            .map(|s| {
-                let video = StreamVideo::video_id_of(s);
-                QueueItem {
-                    track: remote_to_track(s),
-                    queued: false,
-                    video_id: video,
-                    cover_url: if s.cover_url.trim().is_empty() { None } else { Some(s.cover_url.clone()) },
-                }
-            })
+            .map(|s| self.queue_item_from_remote(s, suggestion_source, false))
             .collect();
+        let current_remote = items
+            .get(index)
+            .map(|it| it.track.id.starts_with("remote:") && it.video_id.is_none())
+            .unwrap_or(false);
         self.player.play_items(items, index, PlaybackContext { kind: PlaybackContextType::Songs, ref_id: String::new(), title: String::new() }, false);
         self.last_audio_token = u64::MAX;
-        // The current song needs a video id to play. Resolve it when missing.
-        if StreamVideo::video_id_of(&songs[index]).is_none() {
+        // Only a remote stream song needs a YouTube video id. Library songs
+        // play from the server or local file first.
+        if current_remote {
             self.resolve_stream(ctx, songs[index].clone());
         }
         // Resolve and preload the next songs, up to the setting.
@@ -3914,7 +4598,15 @@ impl App {
             match found {
                 Some((video_id, candidate)) => {
                     crate::player::remote::prefetch(&video_id);
-                    let _ = tx.send(Msg::StreamReady { track_id, video_id, candidate });
+                    let _ = tx.send(Msg::StreamReady { track_id: track_id.clone(), video_id: video_id.clone(), candidate });
+                    // Try to get fuller song details from Deezer, like the artist and album pages.
+                    if let Some(info) = crate::network::direct::deezer_track_info(
+                        &search_track.display_artist(),
+                        &search_track.display_title(),
+                        search_track.duration,
+                    ) {
+                        let _ = tx.send(Msg::DeezerTrackInfo { track_id, info });
+                    }
                 }
                 None => {
                     let _ = tx.send(Msg::StreamFailed {
@@ -3932,15 +4624,374 @@ impl App {
     pub fn enqueue_remote(&mut self, songs: &[RemoteSong]) {
         let n = songs.len();
         for s in songs {
-            let video = StreamVideo::video_id_of(s);
-            self.player.add_to_queue(remote_to_track(s));
+            let item = self.queue_item_from_remote(s, None, true);
+            self.player.add_to_queue(item.track);
             // Keep the video id next to the queued track so playback needs no lookup.
             if let Some(last) = self.player.items.last_mut() {
-                last.video_id = video;
-                last.cover_url = if s.cover_url.trim().is_empty() { None } else { Some(s.cover_url.clone()) };
+                last.video_id = item.video_id;
+                last.cover_url = item.cover_url;
             }
         }
         self.toast(format!("Added {n} songs to the queue"));
+    }
+
+    /// Adds songs to the very end of the queue, without repeating songs already in it.
+    fn append_remote_songs_at_end(&mut self, songs: &[RemoteSong], suggestion_source: Option<&str>) -> usize {
+        let mut added = 0usize;
+        for s in songs {
+            let item = self.queue_item_from_remote(s, suggestion_source, true);
+            if item.track.id.is_empty() || self.player.items.iter().any(|it| it.track.id == item.track.id) {
+                continue;
+            }
+            self.player.append_to_queue(item.track);
+            if let Some(last) = self.player.items.last_mut() {
+                last.video_id = item.video_id;
+                last.cover_url = item.cover_url;
+                last.suggestion_source = item.suggestion_source;
+            }
+            added += 1;
+        }
+        added
+    }
+
+    fn playlist_suggestion_key(tracks: &[Track]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        tracks.len().hash(&mut h);
+        for t in tracks {
+            t.id.hash(&mut h);
+            t.display_artist().hash(&mut h);
+            t.display_title().hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn suggestion_song_key(song: &RemoteSong) -> String {
+        format!(
+            "{}|{}",
+            TextSearch::normalize(&song.artist()),
+            TextSearch::normalize(&song.title)
+        )
+    }
+
+    /// Loads related songs for a playlist from its own songs when the page opens.
+    pub fn ensure_playlist_suggestions(&mut self, ctx: &Context, name: &str, tracks: &[Track]) {
+        if tracks.is_empty() {
+            return;
+        }
+        let key = Self::playlist_suggestion_key(tracks);
+        let fresh = self
+            .playlist_suggestions
+            .get(name)
+            .map(|s| {
+                s.loading
+                    || (s.for_version == key
+                        && s.loaded_at.map(|t| t.elapsed().as_secs() < 900).unwrap_or(false))
+            })
+            .unwrap_or(false);
+        if !fresh {
+            self.load_playlist_suggestions(ctx, name, tracks, false);
+        }
+    }
+
+    /// Forces a fresh suggestion load for the playlist. When suggestions from
+    /// this playlist are in the queue, they are swapped for the new songs.
+    pub fn refresh_playlist_suggestions(&mut self, ctx: &Context, name: &str, tracks: &[Track]) {
+        if tracks.is_empty() {
+            return;
+        }
+        if self.playlist_suggestions.get(name).map(|s| s.loading).unwrap_or(false) {
+            return;
+        }
+        self.load_playlist_suggestions(ctx, name, tracks, true);
+    }
+
+    fn load_playlist_suggestions(&mut self, ctx: &Context, name: &str, tracks: &[Track], replace_queue: bool) {
+        let key = Self::playlist_suggestion_key(tracks);
+        let prev = self.playlist_suggestions.remove(name).unwrap_or_default();
+        let round = if replace_queue { prev.refresh_round.wrapping_add(1) } else { prev.refresh_round };
+        // Pick up to three songs across the playlist as seeds. Each reload
+        // moves the picks forward so the radio seeds change.
+        let usable: Vec<(String, String)> = tracks
+            .iter()
+            .filter(|t| !t.display_artist().trim().is_empty() || !t.display_title().trim().is_empty())
+            .map(|t| (t.display_artist(), t.display_title()))
+            .collect();
+        if usable.is_empty() {
+            return;
+        }
+        let mut seeds: Vec<(String, String)> = Vec::new();
+        let n = usable.len();
+        let picks = if n <= 3 {
+            (0..n).collect::<Vec<_>>()
+        } else {
+            let shift = (round as usize) % n;
+            vec![shift, (n / 2 + shift) % n, (n - 1 + shift) % n]
+        };
+        for i in picks {
+            let seed = usable[i].clone();
+            if !seeds.iter().any(|(a, t)| a == &seed.0 && t == &seed.1) {
+                seeds.push(seed);
+            }
+        }
+        let mut excluded: HashSet<String> = tracks
+            .iter()
+            .map(|t| {
+                format!(
+                    "{}|{}",
+                    TextSearch::normalize(&t.display_artist()),
+                    TextSearch::normalize(&t.display_title())
+                )
+            })
+            .collect();
+        excluded.extend(prev.seen.iter().cloned());
+        excluded.extend(prev.songs.iter().map(Self::suggestion_song_key));
+        self.playlist_suggestions.insert(
+            name.to_string(),
+            PlaylistSuggestionsState {
+                loading: true,
+                loaded_at: prev.loaded_at,
+                error: None,
+                songs: Vec::new(),
+                for_version: key,
+                appended_serial: 0,
+                replace_queue,
+                seen: prev.seen,
+                refresh_round: round,
+            },
+        );
+        let session = if self.store.settings.simulate_server_down { None } else { self.session.clone() };
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let name_owned = name.to_string();
+        std::thread::spawn(move || {
+            let cache_key = key.to_string();
+            if !replace_queue {
+                if let Some(cached) = read_page_cache::<Vec<RemoteSong>>("playlist_sug", &cache_key)
+                    .filter(|songs| !songs.is_empty())
+                {
+                    let _ = tx.send(Msg::PlaylistSuggestionsCached {
+                        name: name_owned.clone(),
+                        for_version: key,
+                        songs: cached,
+                    });
+                    ctx.request_repaint();
+                }
+            }
+            let api = session.map(|s| {
+                Api::new(http, s.base_url.clone(), Some(s.token.clone())).with_web_cookie(&s.web_cookie)
+            });
+            let songs = Self::fetch_related_songs(seeds, excluded, 8, api);
+            let result = if songs.is_empty() {
+                Err("No related songs were found.".to_string())
+            } else {
+                write_page_cache("playlist_sug", &cache_key, &songs);
+                Ok(songs)
+            };
+            let _ = tx.send(Msg::PlaylistSuggestions { name: name_owned, result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Finds related songs for up to three artist/title seeds, mixing the
+    /// results and skipping excluded songs. Works offline through YouTube.
+    fn fetch_related_songs(
+        seeds: Vec<(String, String)>,
+        excluded: HashSet<String>,
+        limit: usize,
+        api: Option<Api>,
+    ) -> Vec<RemoteSong> {
+        let per_seed = (limit * 3).clamp(10, 40);
+        let results: Vec<Vec<RemoteSong>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = seeds
+                .iter()
+                .map(|(artist, title)| {
+                    let artist = artist.clone();
+                    let title = title.clone();
+                    let api = api.clone();
+                    scope.spawn(move || {
+                        crate::network::direct::youtube_similar(&artist, &title, per_seed)
+                            .or_else(|_| {
+                                let api = api.as_ref().ok_or_else(|| "No server session".to_string())?;
+                                api.similar_tracks(&artist, &title, per_seed as u32).map_err(|e| e.message())
+                            })
+                            .unwrap_or_default()
+                    })
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        let mut songs: Vec<RemoteSong> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut index = 0usize;
+        loop {
+            let mut added_in_round = false;
+            for list in &results {
+                if let Some(song) = list.get(index) {
+                    let key = Self::suggestion_song_key(song);
+                    if !song.title.trim().is_empty()
+                        && !excluded.contains(&key)
+                        && seen.insert(key)
+                    {
+                        songs.push(song.clone());
+                        added_in_round = true;
+                        if songs.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            if songs.len() >= limit || !added_in_round || results.iter().all(|l| index + 1 >= l.len()) {
+                break;
+            }
+            index += 1;
+        }
+        songs
+    }
+
+    fn reset_queue_refill(&mut self) {
+        self.queue_refill_generation = self.queue_refill_generation.wrapping_add(1);
+        self.queue_refill_loading = false;
+        self.queue_refill_seen.clear();
+        self.queue_refill_exhausted = false;
+        self.queue_refill_source = None;
+    }
+
+    /// Stops automatic queue filling and drops pending auto-fill results.
+    pub fn stop_auto_queue_fill(&mut self) {
+        self.reset_queue_refill();
+        self.playlist_queue_target = None;
+    }
+
+    /// Swaps unplayed queued suggestions for this playlist with the new songs.
+    /// The current row is kept, even when it is a suggestion of this playlist.
+    fn replace_playlist_suggestion_queue(&mut self, name: &str, songs: &[RemoteSong]) -> (usize, usize) {
+        let removed = self.player.remove_upcoming_suggestions(name);
+        let added = self.append_remote_songs_at_end(songs, Some(name));
+        (removed, added)
+    }
+
+    /// When 8 or fewer songs remain, adds 8 new related songs at the end of the queue.
+    fn maybe_refill_queue(&mut self, ctx: &Context) {
+        if !self.store.settings.auto_fill_queue
+            || !self.player.loaded
+            || !self.player.playing
+            || self.queue_refill_loading
+            || self.queue_refill_exhausted
+        {
+            return;
+        }
+        let remaining = self.player.up_next().len();
+        if remaining > 8 {
+            return;
+        }
+        // Use the last queued songs as seeds for the next songs.
+        let mut seeds: Vec<(String, String)> = Vec::new();
+        for &idx in self.player.order.iter().rev() {
+            let Some(item) = self.player.items.get(idx) else { continue };
+            let artist = item.track.display_artist();
+            let title = item.track.display_title();
+            if artist.trim().is_empty() && title.trim().is_empty() {
+                continue;
+            }
+            if seeds.len() < 3 && !seeds.iter().any(|(a, t)| a == &artist && t == &title) {
+                seeds.push((artist, title));
+            }
+            if seeds.len() >= 3 {
+                break;
+            }
+        }
+        if seeds.is_empty() {
+            self.queue_refill_exhausted = true;
+            return;
+        }
+        let mut excluded: HashSet<String> = self.queue_refill_seen.clone();
+        for item in &self.player.items {
+            excluded.insert(format!(
+                "{}|{}",
+                TextSearch::normalize(&item.track.display_artist()),
+                TextSearch::normalize(&item.track.display_title())
+            ));
+        }
+        self.queue_refill_generation = self.queue_refill_generation.wrapping_add(1);
+        let generation = self.queue_refill_generation;
+        self.queue_refill_loading = true;
+        self.queue_refill_source = self
+            .player
+            .context
+            .as_ref()
+            .filter(|c| c.kind == PlaybackContextType::Playlist)
+            .map(|c| c.ref_id.clone())
+            .or_else(|| self.player.current().and_then(|it| it.suggestion_source.clone()));
+        let session = if self.store.settings.simulate_server_down { None } else { self.session.clone() };
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let api = session.map(|s| {
+                Api::new(http, s.base_url.clone(), Some(s.token.clone())).with_web_cookie(&s.web_cookie)
+            });
+            let songs = Self::fetch_related_songs(seeds, excluded, 8, api);
+            let result = if songs.is_empty() {
+                Err("No related songs were found.".to_string())
+            } else {
+                Ok(songs)
+            };
+            let _ = tx.send(Msg::QueueSuggestions { generation, result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Adds the loaded suggestions for a playlist to the end of the current queue.
+    pub fn append_suggestions_to_queue(&mut self, name: &str) -> usize {
+        let songs = self
+            .playlist_suggestions
+            .get(name)
+            .map(|s| s.songs.clone())
+            .unwrap_or_default();
+        let added = self.append_remote_songs_at_end(&songs, Some(name));
+        if added > 0 {
+            self.toast(format!("Added {added} suggested songs to the queue"));
+        }
+        added
+    }
+
+    fn start_playlist_queue_suggestions(&mut self, name: String) {
+        if !self.store.settings.auto_fill_queue {
+            return;
+        }
+        self.playlist_queue_serial = self.playlist_queue_serial.wrapping_add(1);
+        let serial = self.playlist_queue_serial;
+        self.playlist_queue_target = Some((name.clone(), serial));
+        self.append_playlist_suggestions_for_queue(&name, serial);
+    }
+
+    fn append_playlist_suggestions_for_queue(&mut self, name: &str, serial: u64) {
+        if !self.store.settings.auto_fill_queue {
+            return;
+        }
+        let same_context = self
+            .player
+            .context
+            .as_ref()
+            .map(|c| c.kind == PlaybackContextType::Playlist && c.ref_id == name)
+            .unwrap_or(false);
+        if !same_context {
+            return;
+        }
+        let Some(state) = self.playlist_suggestions.get_mut(name) else {
+            return;
+        };
+        if state.loading || state.songs.is_empty() || state.appended_serial == serial {
+            return;
+        }
+        let songs = state.songs.clone();
+        state.appended_serial = serial;
+        let added = self.append_remote_songs_at_end(&songs, Some(name));
+        if added > 0 {
+            self.toast(format!("Added {added} suggested songs to the queue"));
+        }
     }
 
     fn ensure_library_keys(&mut self) {
@@ -3949,7 +5000,11 @@ impl App {
         }
         let norm = |s: &str| TextSearch::normalize(s);
         let mut keys = LibraryKeys::default();
-        for t in &self.tracks {
+        for (index, t) in self.tracks.iter().enumerate() {
+            keys.track_norms.push((
+                LibraryKeys::match_title(&t.display_title()),
+                LibraryKeys::match_artist(&t.display_artist()),
+            ));
             let mut names = vec![norm(&t.display_artist())];
             for a in &t.artists {
                 for part in LibraryKeys::split_artists(a) {
@@ -3963,7 +5018,10 @@ impl App {
                     names.push(part);
                 }
             }
-            keys.songs.entry(norm(&t.display_title())).or_default().extend(names.clone());
+            for title_key in LibraryKeys::song_title_keys(&t.display_title()) {
+                keys.track_titles.entry(title_key.clone()).or_default().push(index);
+                keys.songs.entry(title_key).or_default().extend(names.clone());
+            }
             if !t.album.is_empty() {
                 keys.albums.entry(norm(&t.album)).or_default().extend(names);
             }
@@ -3984,18 +5042,136 @@ impl App {
                 }
             }
         }
-        self.library_keys = Some((self.data_version, keys));
+        self.library_keys = Some((self.data_version, Arc::new(keys)));
     }
 
-    pub fn library_snapshot(&mut self) -> LibraryKeys {
+    /// Cheap shared snapshot of the library keys for background work.
+    pub fn library_snapshot(&mut self) -> Arc<LibraryKeys> {
         self.ensure_library_keys();
         self.library_keys.as_ref().map(|(_, k)| k.clone()).unwrap_or_default()
     }
 
-    /// True when a remote song is already in the local library.
+    fn library_lookup_key(song: &RemoteSong) -> String {
+        format!(
+            "{}|{}",
+            TextSearch::normalize(&song.title),
+            TextSearch::normalize(&song.artist())
+        )
+    }
+
+    /// Finds a matching library track from the synced library cache.
+    fn local_track_match(&mut self, song: &RemoteSong) -> Option<Track> {
+        self.ensure_library_keys();
+        let mut candidates: Vec<usize> = Vec::new();
+        if let Some((_, keys)) = &self.library_keys {
+            for key in LibraryKeys::song_title_keys(&song.title) {
+                if let Some(list) = keys.track_titles.get(&key) {
+                    for &index in list {
+                        if !candidates.contains(&index) {
+                            candidates.push(index);
+                        }
+                    }
+                }
+            }
+        }
+        for index in candidates {
+            if let Some(t) = self.tracks.get(index) {
+                if !t.id.starts_with("remote:")
+                    && !t.id.starts_with("local:")
+                    && LibraryKeys::track_matches_song(t, song)
+                {
+                    return Some(t.clone());
+                }
+            }
+        }
+        None
+    }
+
+    /// True when a remote song is already in the server library. Uses the
+    /// server lookup cache, then the synced library cache.
     pub fn in_library_song(&mut self, song: &RemoteSong) -> bool {
+        let key = Self::library_lookup_key(song);
+        if matches!(self.library_lookup.get(&key), Some(Some(_))) {
+            return true;
+        }
         self.ensure_library_keys();
         self.library_keys.as_ref().map(|(_, k)| k.has_song(song)).unwrap_or(false)
+    }
+
+    /// Returns the server library track for a remote song, when one exists.
+    pub fn library_match_for_song(&mut self, song: &RemoteSong) -> Option<Track> {
+        let key = Self::library_lookup_key(song);
+        if let Some(cached) = self.library_lookup.get(&key).cloned() {
+            if let Some(track) = cached.as_ref() {
+                if !track.id.is_empty() {
+                    return Some(track.clone());
+                }
+            }
+            // A cached miss may be stale or the server row may have no id.
+            // Check the synced library before falling back to YouTube.
+            if let Some(track) = self.local_track_match(song) {
+                self.library_lookup.insert(key, Some(track.clone()));
+                return Some(track);
+            }
+            return cached;
+        }
+        if let Some(track) = self.local_track_match(song) {
+            self.library_lookup.insert(key, Some(track.clone()));
+            return Some(track);
+        }
+        None
+    }
+
+    /// Asks the server which of these remote songs are already downloaded and
+    /// caches the matching library rows. Local matches are cached at once.
+    pub fn ensure_library_lookup(&mut self, ctx: &Context, songs: &[RemoteSong]) {
+        if self.library_lookup_version != self.data_version {
+            self.library_lookup_version = self.data_version;
+            self.library_lookup.clear();
+            self.library_lookup_loading = false;
+            self.library_lookup_generation = self.library_lookup_generation.wrapping_add(1);
+        }
+        let mut request: Vec<RemoteSong> = Vec::new();
+        let mut queued: HashSet<String> = HashSet::new();
+        for song in songs {
+            if song.title.trim().is_empty() {
+                continue;
+            }
+            let key = Self::library_lookup_key(song);
+            if self.library_lookup.contains_key(&key) || !queued.insert(key.clone()) {
+                continue;
+            }
+            if let Some(track) = self.local_track_match(song) {
+                self.library_lookup.insert(key, Some(track));
+                continue;
+            }
+            request.push(song.clone());
+            if request.len() >= 60 {
+                break;
+            }
+        }
+        if request.is_empty()
+            || self.library_lookup_loading
+            || self.server_offline
+            || self.store.settings.simulate_server_down
+        {
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.library_lookup_loading = true;
+        let generation = self.library_lookup_generation;
+        let http = self.http.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let api = crate::network::Api::new(http, session.base_url.clone(), Some(session.token.clone()))
+                .with_web_cookie(&session.web_cookie);
+            let result = api.lookup_library_songs(&request).map_err(|e| e.message());
+            let _ = tx.send(Msg::LibraryLookup { generation, requested: request, result });
+            ctx.request_repaint();
+        });
     }
 
     /// The songs of a remote album that are not in the library yet.
@@ -4028,13 +5204,13 @@ impl App {
     /// True only when every song of the album is known to be in the library.
     /// For a Deezer album card, checks the track list in the background once
     /// and remembers the answer. Until then it returns false.
-    pub fn album_card_complete(&mut self, ctx: &Context, album: &RemoteAlbum) -> bool {
+    pub fn album_card_status(&mut self, ctx: &Context, album: &RemoteAlbum) -> AlbumCheck {
         let key = album.page_key();
         if let Some(done) = self.album_checks.get(&key) {
             return *done;
         }
         if !key.chars().all(|c| c.is_ascii_digit()) || key.is_empty() {
-            return false;
+            return AlbumCheck::Missing;
         }
         self.ensure_library_keys();
         let candidate = self
@@ -4043,25 +5219,35 @@ impl App {
             .map(|(_, k)| k.has_album_title(&album.title))
             .unwrap_or(false);
         if !candidate {
-            self.album_checks.insert(key, false);
-            return false;
+            self.album_checks.insert(key, AlbumCheck::Missing);
+            return AlbumCheck::Missing;
         }
         if !self.album_checks_pending.insert(key.clone()) {
-            return false;
+            return AlbumCheck::Missing;
         }
         let keys = self.library_snapshot();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let id = key.clone();
         std::thread::spawn(move || {
-            let complete = match network::direct::deezer_album_tracks(&id) {
-                Ok(tracks) => !tracks.is_empty() && tracks.iter().all(|s| keys.has_song(s)),
-                Err(_) => false,
+            let check = match network::direct::deezer_album_tracks(&id) {
+                Ok(tracks) if !tracks.is_empty() => {
+                    let total = tracks.len();
+                    let have = tracks.iter().filter(|s| keys.has_song(s)).count();
+                    if have == 0 {
+                        AlbumCheck::Missing
+                    } else if have >= total {
+                        AlbumCheck::Complete
+                    } else {
+                        AlbumCheck::Partial { have, total }
+                    }
+                }
+                _ => AlbumCheck::Missing,
             };
-            let _ = tx.send(Msg::AlbumChecked { key: id, complete });
+            let _ = tx.send(Msg::AlbumChecked { key: id, check });
             ctx.request_repaint();
         });
-        false
+        AlbumCheck::Missing
     }
 
     // ---------- Stats (with a disk cache that works offline) ----------
@@ -4074,38 +5260,48 @@ impl App {
         }
         self.stats.days = days;
         self.stats.error = None;
-        let cache_path = cache_file(&format!("stats_{days}.json"));
-        let cached = if force {
-            None
+        let tz = crate::network::utc_offset_minutes();
+        let cache_path = cache_file(&format!("stats_{days}_{tz}.json"));
+        self.stats_cache_seq = self.stats_cache_seq.wrapping_add(1);
+        let seq = self.stats_cache_seq;
+        if force {
+            self.stats.cache_loading = false;
         } else {
-            cache_path
-                .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        };
-        if let Some(value) = cached {
-            if !force {
-                self.stats.data = Some(value);
-                self.stats.from_cache = true;
-            }
-        } else if !force && self.stats.data.is_some() {
-            // Keep the last answer until the new period arrives.
+            // Read and parse the saved stats on a worker thread, so a large
+            // cached answer never stalls the UI.
             self.stats.data = None;
             self.stats.from_cache = false;
+            if let Some(path) = cache_path.clone() {
+                self.stats.cache_loading = true;
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let result = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                    let _ = tx.send(Msg::StatsCache { seq, days, result });
+                    ctx.request_repaint();
+                });
+            } else {
+                self.stats.cache_loading = false;
+            }
         }
         if self.store.settings.simulate_server_down || self.server_offline {
-            if self.stats.data.is_none() {
+            if self.stats.data.is_none() && !self.stats.cache_loading && self.stats.error.is_none() {
                 self.stats.error = Some("The server is offline and no saved stats are on this computer yet.".into());
             }
             ctx.request_repaint();
             return;
         }
         let Some(session) = self.session.clone() else {
+            if self.stats.data.is_none() && !self.stats.cache_loading && self.stats.error.is_none() {
+                self.stats.error = Some("Stats need a signed-in server session. Sign in again with your password.".into());
+            }
             return;
         };
         if session.web_cookie.trim().is_empty() {
-            if self.stats.data.is_none() {
-                self.stats.error = Some("Stats need a signed-in browser session. Sign in again with your password.".into());
+            if self.stats.data.is_none() && !self.stats.cache_loading && self.stats.error.is_none() {
+                self.stats.error = Some("Stats need a signed-in server session. Sign in again with your password.".into());
             }
             return;
         }
@@ -4117,7 +5313,7 @@ impl App {
             let api = Api::new(http, session.base_url.clone(), None).with_web_cookie(&session.web_cookie);
             let result = api.stats(days).map_err(|e| e.message());
             if let Ok(value) = &result {
-                if let Some(p) = cache_file(&format!("stats_{days}.json")) {
+                if let Some(p) = cache_file(&format!("stats_{days}_{tz}.json")) {
                     if let Some(parent) = p.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
@@ -4143,6 +5339,7 @@ impl App {
             self.recap.error = None;
             self.recap.from_cache = false;
             self.recap.loading = false;
+            self.recap.cache_loading = false;
             self.recap.share_key = None;
             self.recap.share_failed_key = None;
             self.recap.share_png = None;
@@ -4155,37 +5352,47 @@ impl App {
             return;
         }
         self.recap.error = None;
-        let cache_path = cache_file(&format!("stats_year_{year}.json"));
-        let cached = if force {
-            None
+        let tz = crate::network::utc_offset_minutes();
+        let cache_path = cache_file(&format!("stats_year_{year}_{tz}.json"));
+        self.recap_cache_seq = self.recap_cache_seq.wrapping_add(1);
+        let seq = self.recap_cache_seq;
+        if force {
+            self.recap.cache_loading = false;
         } else {
-            cache_path
-                .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        };
-        if let Some(value) = cached {
-            if !force {
-                self.recap.data = Some(value);
-                self.recap.from_cache = true;
-            }
-        } else if !force {
+            // Read and parse the saved recap on a worker thread.
             self.recap.data = None;
             self.recap.from_cache = false;
+            if let Some(path) = cache_path.clone() {
+                self.recap.cache_loading = true;
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let result = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                    let _ = tx.send(Msg::RecapCache { seq, year, result });
+                    ctx.request_repaint();
+                });
+            } else {
+                self.recap.cache_loading = false;
+            }
         }
         if self.store.settings.simulate_server_down || self.server_offline {
-            if self.recap.data.is_none() {
+            if self.recap.data.is_none() && !self.recap.cache_loading && self.recap.error.is_none() {
                 self.recap.error = Some("The server is offline and no saved year recap is on this computer yet.".into());
             }
             ctx.request_repaint();
             return;
         }
         let Some(session) = self.session.clone() else {
+            if self.recap.data.is_none() && !self.recap.cache_loading && self.recap.error.is_none() {
+                self.recap.error = Some("Stats need a signed-in server session. Sign in again with your password.".into());
+            }
             return;
         };
         if session.web_cookie.trim().is_empty() {
-            if self.recap.data.is_none() {
-                self.recap.error = Some("Stats need a signed-in browser session. Sign in again with your password.".into());
+            if self.recap.data.is_none() && !self.recap.cache_loading && self.recap.error.is_none() {
+                self.recap.error = Some("Stats need a signed-in server session. Sign in again with your password.".into());
             }
             return;
         }
@@ -4197,7 +5404,7 @@ impl App {
             let api = Api::new(http, session.base_url.clone(), None).with_web_cookie(&session.web_cookie);
             let result = api.year_stats(year).map_err(|e| e.message());
             if let Ok(value) = &result {
-                if let Some(p) = cache_file(&format!("stats_year_{year}.json")) {
+                if let Some(p) = cache_file(&format!("stats_year_{year}_{tz}.json")) {
                     if let Some(parent) = p.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
@@ -4304,7 +5511,8 @@ impl App {
         if session.web_cookie.trim().is_empty() {
             return;
         }
-        let Some(path) = cache_file(&format!("stats_year_{year}.json")) else { return };
+        let tz = crate::network::utc_offset_minutes();
+        let Some(path) = cache_file(&format!("stats_year_{year}_{tz}.json")) else { return };
         if path.is_file() {
             return;
         }
@@ -4328,7 +5536,7 @@ impl App {
             return;
         };
         if session.web_cookie.trim().is_empty() {
-            self.toast("Stats need a signed-in browser session.");
+            self.toast("Stats need a signed-in server session.");
             return;
         }
         self.stats.clearing = true;
@@ -4378,9 +5586,21 @@ impl App {
         self.discover.filter = 0;
         self.discover.loading = true;
         self.discover.error = None;
-        self.discover.songs.clear();
-        self.discover.albums.clear();
-        self.discover.artists.clear();
+        let cached = self
+            .store
+            .discover_cache
+            .as_ref()
+            .and_then(|c| c.searches.get(&query))
+            .cloned();
+        if let Some(c) = cached {
+            self.discover.songs = c.songs;
+            self.discover.albums = c.albums;
+            self.discover.artists = c.artists;
+        } else {
+            self.discover.songs.clear();
+            self.discover.albums.clear();
+            self.discover.artists.clear();
+        }
         self.record_discover_search(&query);
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -4427,24 +5647,95 @@ impl App {
         let generation = self.discover.suggestions_generation;
         self.discover.suggestions_loading = true;
         self.discover.suggestions_error = None;
-        let mut sorted: Vec<(usize, String)> = self
+        // Collect only the small amounts of data the background thread needs.
+        // Building the JSON and sorting the artists happens off the UI thread.
+        let liked: std::collections::HashSet<&str> =
+            self.likes.iter().map(|s| s.as_str()).collect();
+        let artists_info: Vec<(String, usize, usize)> = self
             .artists
             .iter()
-            .map(|a| (a.tracks.len(), a.name.clone()))
-            .filter(|(_, n)| !n.trim().is_empty())
+            .map(|a| {
+                let tracks = a.tracks.len();
+                let liked_count = a
+                    .tracks
+                    .iter()
+                    .filter(|t| liked.contains(t.file.as_str()))
+                    .count();
+                (a.name.clone(), tracks, liked_count)
+            })
             .collect();
-        sorted.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
-        let seeds: Vec<String> = sorted.into_iter().take(6).map(|(_, n)| n).collect();
-        let seen_artists: Vec<String> = self.artists.iter().map(|a| a.name.clone()).collect();
-        let seen_albums: Vec<(String, String)> = self
+        let album_pairs: Vec<(String, String)> = self
             .albums
             .iter()
             .map(|a| (a.artist.clone(), a.title.clone()))
             .collect();
+        let mut playlist_ids: Vec<String> = Vec::new();
+        let mut playlist_names: Vec<String> = Vec::new();
+        for p in &self.playlists {
+            let name = p.name.trim();
+            if !name.is_empty() {
+                playlist_names.push(name.to_string());
+            }
+            if p.source.eq_ignore_ascii_case("spotify") {
+                if let Some(id) = p
+                    .source_url
+                    .split("/playlist/")
+                    .nth(1)
+                    .map(|rest| rest.split(['?', '/']).next().unwrap_or("").trim().to_string())
+                    .filter(|id| !id.is_empty())
+                {
+                    playlist_ids.push(id);
+                }
+            }
+        }
+        let api = self.artist_api();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = if seeds.is_empty() {
+            // Build the same library payload the web UI sends, so the server ranks
+            // artists and albums with this user's likes, listens and library.
+            let library: Vec<serde_json::Value> = artists_info
+                .iter()
+                .filter(|(name, _, _)| !name.trim().is_empty())
+                .map(|(name, tracks, liked_count)| {
+                    serde_json::json!({
+                        "name": name.trim(),
+                        "tracks": tracks,
+                        "liked": liked_count,
+                    })
+                })
+                .collect();
+            let albums: Vec<serde_json::Value> = album_pairs
+                .iter()
+                .filter(|(artist, title)| !artist.trim().is_empty() && !title.trim().is_empty())
+                .map(|(artist, title)| {
+                    serde_json::json!({
+                        "artist": artist.trim(),
+                        "title": title.trim(),
+                    })
+                })
+                .collect();
+            let library_value = serde_json::Value::Array(library);
+            let collections = serde_json::json!({
+                "library": library_value.clone(),
+                "albums": albums,
+                "playlist_ids": playlist_ids,
+                "playlist_names": playlist_names,
+            });
+            // Keep the old direct lookup only for offline/signed-out use.
+            let mut sorted: Vec<(usize, String)> = artists_info
+                .iter()
+                .filter(|(name, _, _)| !name.trim().is_empty())
+                .map(|(name, tracks, _)| (*tracks, name.clone()))
+                .collect();
+            sorted.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+            let seeds: Vec<String> = sorted.into_iter().take(6).map(|(_, n)| n).collect();
+            let seen_artists: Vec<String> = artists_info.iter().map(|(name, _, _)| name.clone()).collect();
+            let seen_albums: Vec<(String, String)> = album_pairs;
+            let result = if let Some(api) = api {
+                api.discover_personalized(library_value, collections)
+                    .map_err(|e| e.message())
+            } else if seeds.is_empty() {
                 Ok((Vec::new(), Vec::new(), false))
             } else {
                 network::direct::deezer_discover_suggestions(&seeds, &seen_artists, &seen_albums)
@@ -4776,6 +6067,56 @@ impl App {
         });
     }
 
+    fn apply_queue_state(&mut self, value: &Value) {
+        let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+        let focus = value.get("focus").and_then(|v| v.as_bool()).unwrap_or(false);
+        let state = value.get("state").and_then(|v| v.as_str()).unwrap_or("");
+        let active = value.get("active").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        self.queue_paused = paused || matches!(state, "paused" | "pausing");
+        self.queue_pausing = state == "pausing";
+        self.queue_focus = focus;
+        self.queue_memory = match value.get("memory").and_then(|v| v.as_str()).unwrap_or("normal") {
+            "careful" | "hold" => value.get("memory").and_then(|v| v.as_str()).unwrap_or("normal").to_string(),
+            _ => "normal".to_string(),
+        };
+        self.queue_active = active;
+    }
+
+    /// True when the paired account can pause and resume the server queue.
+    pub fn queue_is_admin(&self) -> bool {
+        self.account.role == "admin"
+            || self.session.as_ref().map(|s| s.role == "admin").unwrap_or(false)
+    }
+
+    /// Pause the server queue: active work finishes, new work waits.
+    pub fn queue_pause(&mut self, ctx: &Context) {
+        self.queue_set_paused(ctx, true);
+    }
+
+    /// Resume a paused server queue.
+    pub fn queue_resume(&mut self, ctx: &Context) {
+        self.queue_set_paused(ctx, false);
+    }
+
+    fn queue_set_paused(&mut self, ctx: &Context, pause: bool) {
+        if self.queue_state_busy {
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.queue_state_busy = true;
+        let api = Api::new(self.http.clone(), session.base_url.clone(), Some(session.token.clone()));
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = if pause { api.pause_queue() } else { api.resume_queue() }
+                .map_err(|e| e.message());
+            let _ = tx.send(Msg::QueueStateAction(result));
+            ctx.request_repaint();
+        });
+    }
+
     /// Remove one job from the server queue.
     pub fn queue_remove(&mut self, ctx: &Context, song_id: String) {
         self.spawn_queue_action(ctx, "Removed from the queue", move |api| {
@@ -4862,6 +6203,8 @@ impl App {
         std::thread::spawn(move || {
             let result = api.queue().map_err(|e| e.message());
             let _ = tx.send(Msg::ServerQueue(result));
+            let state = api.queue_state().map_err(|e| e.message());
+            let _ = tx.send(Msg::ServerQueueState(state));
             ctx.request_repaint();
         });
     }
@@ -5011,7 +6354,17 @@ impl App {
 
     pub fn retry_remote_artist(&mut self, ctx: &Context, key: &str) {
         self.remote_artist = None;
+        self.remote_artist_cache.remove(key);
         self.load_remote_artist(ctx, key.to_string());
+    }
+
+    fn update_artist_view<F: Fn(&mut RemoteArtistView)>(&mut self, key: &str, f: F) {
+        if let Some(v) = self.remote_artist.as_mut().filter(|v| v.key == key) {
+            f(v);
+        }
+        if let Some(v) = self.remote_artist_cache.get_mut(key) {
+            f(v);
+        }
     }
 
     fn load_remote_artist(&mut self, ctx: &Context, key: String) {
@@ -5023,7 +6376,49 @@ impl App {
                 return;
             }
         }
-        let tab = self.remote_artist.as_ref().filter(|v| v.key == key).map(|v| v.tab).unwrap_or(0);
+        let tab = self
+            .remote_artist
+            .as_ref()
+            .filter(|v| v.key == key)
+            .map(|v| v.tab)
+            .or_else(|| self.remote_artist_cache.get(&key).map(|v| v.tab))
+            .unwrap_or(0);
+        // The page is still open in memory (e.g. after backing out to a list):
+        // show it again at once with all its tabs ready.
+        if let Some(v) = self.remote_artist.as_mut() {
+            if v.key == key
+                && !v.loading
+                && v.error.is_none()
+                && v.data.is_some()
+                && v.loaded_at.map(|t| t.elapsed().as_secs() < 600).unwrap_or(false)
+            {
+                v.tab = tab;
+                return;
+            }
+        }
+        // Keep the page we leave, so coming back opens it at once with all
+        // its tabs ready.
+        if let Some(old) = self.remote_artist.take() {
+            if old.key != key && !old.loading && old.data.is_some() {
+                let fresh = old.loaded_at.map(|t| t.elapsed().as_secs() < 600).unwrap_or(false);
+                if fresh {
+                    if self.remote_artist_cache.len() >= 24 {
+                        self.remote_artist_cache.clear();
+                    }
+                    self.remote_artist_cache.insert(old.key.clone(), old);
+                }
+            }
+        }
+        if let Some(mut cached) = self.remote_artist_cache.remove(&key) {
+            let fresh = cached.data.is_some()
+                && cached.error.is_none()
+                && cached.loaded_at.map(|t| t.elapsed().as_secs() < 600).unwrap_or(false);
+            if fresh {
+                cached.tab = tab;
+                self.remote_artist = Some(cached);
+                return;
+            }
+        }
         self.remote_artist = Some(RemoteArtistView {
             key: key.clone(),
             loading: true,
@@ -5031,12 +6426,27 @@ impl App {
             data: None,
             tab,
             loaded_at: None,
+            profile: None,
+            art: None,
+            profile_loading: false,
+            profile_requested: false,
+            watch_id: None,
+            watch_checked: false,
+            watch_busy: false,
+            client_profile: None,
+            client_photo: None,
+            client_banner: None,
         });
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
-            let result = if key.chars().all(|c| c.is_ascii_digit()) && !key.is_empty() {
+            let cached_page = read_page_cache::<RemoteArtistPage>("artist", &key);
+            if let Some(page) = cached_page.clone() {
+                let _ = tx.send(Msg::RemoteArtistCached { key: key.clone(), page });
+                ctx.request_repaint();
+            }
+            let fetched = if key.chars().all(|c| c.is_ascii_digit()) && !key.is_empty() {
                 network::direct::deezer_artist_page(&key)
             } else {
                 let name = key.strip_prefix("name:").unwrap_or(&key);
@@ -5044,10 +6454,506 @@ impl App {
                     .and_then(|rows| rows.first().map(|a| a.id.clone()).ok_or_else(|| "No artist matched that name.".to_string()))
                     .and_then(|id| network::direct::deezer_artist_page(&id))
             };
+            let result = match fetched {
+                Ok(page) => {
+                    write_page_cache("artist", &key, &page);
+                    Ok(page)
+                }
+                Err(e) => match cached_page {
+                    Some(page) => Ok(page),
+                    None => Err(e),
+                },
+            };
             if crate::perf_enabled() {
                 eprintln!("[perf] artist page {key:?} took {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
             }
             let _ = tx.send(Msg::RemoteArtist { key, result });
+            ctx.request_repaint();
+        });
+    }
+
+    fn artist_api(&self) -> Option<Api> {
+        let session = self.session.as_ref()?;
+        if self.server_offline {
+            return None;
+        }
+        Some(Api::new(self.http.clone(), session.base_url.clone(), Some(session.token.clone())))
+    }
+
+    /// Load the saved artist profile and art. When auto-fetch is on and the
+    /// server has nothing saved yet, the desktop fetches the profile and art
+    /// itself for an immediate display, while another request asks the server
+    /// to save the same data. When the server already has them, nothing more
+    /// is fetched.
+    pub fn ensure_artist_profile(&mut self, ctx: &Context, key: &str, name: &str) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let already = self
+            .remote_artist
+            .as_ref()
+            .map(|v| v.key == key && v.profile_requested)
+            .unwrap_or(false);
+        if already {
+            return;
+        }
+        let Some(api) = self.artist_api() else {
+            return;
+        };
+        if let Some(v) = self.remote_artist.as_mut().filter(|v| v.key == key) {
+            v.profile_requested = true;
+            v.profile_loading = true;
+        }
+        let auto = self.store.settings.auto_fetch_artist_profile;
+        let track_files = self
+            .library_artist(&name)
+            .map(|a| a.tracks.iter().map(|t| t.file.clone()).filter(|f| !f.trim().is_empty()).take(12).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let key = key.to_string();
+        std::thread::spawn(move || {
+            let first = (|| -> Result<(ArtistProfile, ArtistArt), String> {
+                let profile = api.get_artist_profile(&name).map_err(|e| e.message())?;
+                let art = api.get_artist_art(&name).unwrap_or_default();
+                Ok((profile, art))
+            })();
+            let (profile, art) = match first {
+                Ok(pair) => pair,
+                Err(e) => {
+                    eprintln!("[artist] profile load failed for {name:?}: {e}");
+                    let _ = tx.send(Msg::ArtistProfileLoaded {
+                        key: key.clone(),
+                        result: Err(e),
+                        seeding: false,
+                    });
+                    ctx.request_repaint();
+                    return;
+                }
+            };
+            let server_has_it = !profile.bio.trim().is_empty()
+                && !art.photo_url.trim().is_empty()
+                && !art.banner_url.trim().is_empty();
+            let seeding = auto && !server_has_it;
+            let _ = tx.send(Msg::ArtistProfileLoaded {
+                key: key.clone(),
+                result: Ok((profile, art)),
+                seeding,
+            });
+            ctx.request_repaint();
+            if !seeding {
+                return;
+            }
+            // Ask the server to save the profile/art in the background.
+            {
+                let api = api.clone();
+                let tx = tx.clone();
+                let ctx = ctx.clone();
+                let key = key.clone();
+                let name = name.clone();
+                std::thread::spawn(move || {
+                    let result = (|| -> Result<(ArtistProfile, ArtistArt), String> {
+                        let profile = api
+                            .ensure_artist_profile(&name, "en", &track_files)
+                            .map_err(|e| e.message())?;
+                        let art = api.get_artist_art(&name).unwrap_or_default();
+                        Ok((profile, art))
+                    })();
+                    if let Err(e) = &result {
+                        eprintln!("[artist] profile ensure failed for {name:?}: {e}");
+                    }
+                    let _ = tx.send(Msg::ArtistProfileLoaded {
+                        key,
+                        result,
+                        seeding: false,
+                    });
+                    ctx.request_repaint();
+                });
+            }
+            // Fetch the same data directly here for an immediate display.
+            if let Some(found) = crate::network::artist_client::fetch_artist_client(&name, "en") {
+                let _ = tx.send(Msg::ArtistClientProfile {
+                    key,
+                    result: Some(found),
+                });
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn library_artist(&self, name: &str) -> Option<&Artist> {
+        let lower = name.trim().to_lowercase();
+        self.artists.iter().find(|a| a.name.trim().to_lowercase() == lower)
+    }
+
+    fn reload_artist_profile(api: &Api, name: &str) -> Result<(ArtistProfile, ArtistArt), String> {
+        let profile = api.get_artist_profile(name).map_err(|e| e.message())?;
+        let art = api.get_artist_art(name).unwrap_or_default();
+        Ok((profile, art))
+    }
+
+    /// Check once whether the server already watches this artist.
+    pub fn ensure_artist_watch(&mut self, ctx: &Context, key: &str, name: &str) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let already = self
+            .remote_artist
+            .as_ref()
+            .map(|v| v.key == key && v.watch_checked)
+            .unwrap_or(false);
+        if already {
+            return;
+        }
+        let Some(api) = self.artist_api() else {
+            return;
+        };
+        if let Some(v) = self.remote_artist.as_mut().filter(|v| v.key == key) {
+            v.watch_checked = true;
+        }
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let key = key.to_string();
+        std::thread::spawn(move || {
+            let rows = api.monitor_playlists();
+            let lower = name.to_lowercase();
+            let found = rows.iter().find_map(|row| {
+                let kind = row.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                let row_name = row.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                if kind == "artist" && row_name.trim().to_lowercase() == lower {
+                    row.get("id").and_then(|v| v.as_i64())
+                } else {
+                    None
+                }
+            });
+            let _ = tx.send(Msg::ArtistWatchChecked { key, result: Ok(found) });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Add or stop the server artist watch for the current remote artist page.
+    pub fn toggle_artist_watch(&mut self, ctx: &Context, key: &str) {
+        let Some(view) = self.remote_artist.as_ref().filter(|v| v.key == key) else {
+            return;
+        };
+        if view.watch_busy {
+            return;
+        }
+        let Some(page) = view.data.as_ref() else {
+            return;
+        };
+        let name = page.info.name.clone();
+        let watch_id = view.watch_id;
+        let Some(api) = self.artist_api() else {
+            self.toast("Sign in to watch artists for new releases.");
+            return;
+        };
+        if let Some(v) = self.remote_artist.as_mut().filter(|v| v.key == key) {
+            v.watch_busy = true;
+        }
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let key = key.to_string();
+        std::thread::spawn(move || {
+            if let Some(id) = watch_id {
+                let result = api.remove_monitor_watch(id).map(|_| None).map_err(|e| e.message());
+                let _ = tx.send(Msg::ArtistWatchChanged { key, watched: false, result });
+            } else {
+                let result = api
+                    .add_monitor_artist(&name)
+                    .map(|row| row.get("id").and_then(|v| v.as_i64()))
+                    .map_err(|e| e.message());
+                let _ = tx.send(Msg::ArtistWatchChanged { key, watched: true, result });
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// Open the edit dialog for the artist on the current remote artist page.
+    pub fn open_artist_edit(&mut self) {
+        let Some(view) = self.remote_artist.as_ref() else { return };
+        let Some(page) = view.data.as_ref() else { return };
+        let name = page.info.name.clone();
+        if name.trim().is_empty() {
+            return;
+        }
+        let profile = view.profile.clone().unwrap_or_default();
+        let art = view.art.clone().unwrap_or_default();
+        let social_keys = [("twitter", "Twitter / X"), ("facebook", "Facebook"), ("youtube", "YouTube"), ("instagram", "Instagram"), ("website", "Website")];
+        let social = social_keys
+            .iter()
+            .map(|(k, _)| (k.to_string(), profile.social.get(*k).cloned().unwrap_or_default()))
+            .collect();
+        let bio_draft = profile.bio.clone();
+        self.artist_edit = Some(ArtistEditState {
+            name,
+            tab: 0,
+            art,
+            profile,
+            search: String::new(),
+            candidates: Vec::new(),
+            searching: false,
+            busy: false,
+            bio_draft,
+            social,
+            upload_path: String::new(),
+            show_upload: false,
+            message: None,
+            error: None,
+            auto_search: true,
+            cached_results: [None, None],
+            queries: [String::new(), String::new()],
+            requesting: [false, false],
+        });
+    }
+
+    fn edit_kind(&self) -> String {
+        match self.artist_edit.as_ref().map(|d| d.tab) {
+            Some(1) => "banner".to_string(),
+            _ => "photo".to_string(),
+        }
+    }
+
+    /// Search for photo/banner candidates for the active edit tab.
+    pub fn artist_edit_search(&mut self, ctx: &Context) {
+        let Some(api) = self.artist_api() else {
+            if let Some(dlg) = self.artist_edit.as_mut() {
+                dlg.error = Some("The server is not connected.".into());
+            }
+            return;
+        };
+        let Some(dlg) = self.artist_edit.as_mut() else { return };
+        if dlg.busy || dlg.searching {
+            return;
+        }
+        let kind = if dlg.tab == 1 { "banner" } else { "photo" };
+        let artist_name = dlg.name.clone();
+        let query = if dlg.search.trim().is_empty() { artist_name.clone() } else { dlg.search.trim().to_string() };
+        dlg.error = None;
+        dlg.message = None;
+        if query.starts_with("http://") || query.starts_with("https://") {
+            dlg.candidates = vec![ArtistArtCandidate {
+                source: "link".into(),
+                name: "Image link".into(),
+                image_url: query,
+            }];
+            dlg.searching = false;
+            return;
+        }
+        dlg.searching = true;
+        let kind_idx = if dlg.tab == 1 { 1 } else { 0 };
+        dlg.queries[kind_idx] = dlg.search.clone();
+        dlg.cached_results[kind_idx] = None;
+        dlg.requesting[kind_idx] = true;
+        let kind_owned = kind.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        ctx.request_repaint();
+        std::thread::spawn(move || {
+            let result = crate::network::direct::search_artist_images(&query);
+            let _ = tx.send(Msg::ArtistArtCandidates { kind: kind_owned, result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Save a chosen candidate as the artist's photo or banner.
+    pub fn artist_edit_choose(&mut self, ctx: &Context, candidate: ArtistArtCandidate) {
+        let Some(api) = self.artist_api() else {
+            if let Some(dlg) = self.artist_edit.as_mut() {
+                dlg.error = Some("The server is not connected.".into());
+            }
+            return;
+        };
+        let Some(dlg) = self.artist_edit.as_mut() else { return };
+        if dlg.busy {
+            return;
+        }
+        let kind = if dlg.tab == 1 { "banner" } else { "photo" };
+        let kind = kind.to_string();
+        let name = dlg.name.clone();
+        dlg.busy = true;
+        dlg.error = None;
+        dlg.message = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(ArtistProfile, ArtistArt), String> {
+                api.set_artist_art_from_url(&name, &kind, &candidate.image_url, &candidate.source)
+                    .map_err(|e| e.message())?;
+                Self::reload_artist_profile(&api, &name)
+            })();
+            let message = if kind == "banner" { "Banner updated" } else { "Photo updated" };
+            let _ = tx.send(Msg::ArtistEditFinished { result, message: message.into(), toast: false });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Upload a local image file path as the active tab's photo or banner.
+    pub fn artist_edit_upload(&mut self, ctx: &Context) {
+        let Some(api) = self.artist_api() else {
+            if let Some(dlg) = self.artist_edit.as_mut() {
+                dlg.error = Some("The server is not connected.".into());
+            }
+            return;
+        };
+        let Some(dlg) = self.artist_edit.as_mut() else { return };
+        if dlg.busy {
+            return;
+        }
+        let path = dlg.upload_path.trim().trim_matches('"').to_string();
+        if path.is_empty() {
+            dlg.error = Some("Enter the path of an image file.".into());
+            return;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(_) => {
+                dlg.error = Some("Could not read that image file.".into());
+                return;
+            }
+        };
+        let content_type = match std::path::Path::new(&path).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() {
+            Some("png") => "image/png",
+            Some("webp") => "image/webp",
+            Some("gif") => "image/gif",
+            _ => "image/jpeg",
+        }
+        .to_string();
+        let kind = if dlg.tab == 1 { "banner".to_string() } else { "photo".to_string() };
+        let name = dlg.name.clone();
+        dlg.busy = true;
+        dlg.error = None;
+        dlg.message = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(ArtistProfile, ArtistArt), String> {
+                api.upload_artist_art(&name, &kind, "upload", &bytes, &content_type)
+                    .map_err(|e| e.message())?;
+                Self::reload_artist_profile(&api, &name)
+            })();
+            let message = if kind == "banner" { "Banner updated" } else { "Photo updated" };
+            let _ = tx.send(Msg::ArtistEditFinished { result, message: message.into(), toast: false });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Remove the saved photo or banner for the active edit tab.
+    pub fn artist_edit_remove(&mut self, ctx: &Context) {
+        let Some(api) = self.artist_api() else {
+            if let Some(dlg) = self.artist_edit.as_mut() {
+                dlg.error = Some("The server is not connected.".into());
+            }
+            return;
+        };
+        let Some(dlg) = self.artist_edit.as_mut() else { return };
+        if dlg.busy {
+            return;
+        }
+        let kind = if dlg.tab == 1 { "banner".to_string() } else { "photo".to_string() };
+        let name = dlg.name.clone();
+        dlg.busy = true;
+        dlg.error = None;
+        dlg.message = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(ArtistProfile, ArtistArt), String> {
+                api.delete_artist_art(&name, &kind).map_err(|e| e.message())?;
+                Self::reload_artist_profile(&api, &name)
+            })();
+            let message = if kind == "banner" { "Banner removed" } else { "Photo removed" };
+            let _ = tx.send(Msg::ArtistEditFinished { result, message: message.into(), toast: false });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Load one service's bio text into the editor draft (not saved yet).
+    pub fn artist_edit_fetch_bio(&mut self, ctx: &Context, source: &str) {
+        let Some(api) = self.artist_api() else {
+            if let Some(dlg) = self.artist_edit.as_mut() {
+                dlg.error = Some("The server is not connected.".into());
+            }
+            return;
+        };
+        let Some(dlg) = self.artist_edit.as_mut() else { return };
+        if dlg.busy {
+            return;
+        }
+        let name = dlg.name.clone();
+        let source = source.to_string();
+        dlg.busy = true;
+        dlg.error = None;
+        dlg.message = Some("Fetching biography…".into());
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = api.preview_artist_bio(&name, "en", &source).map_err(|e| e.message());
+            let _ = tx.send(Msg::ArtistBioPreview { result });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Save the bio draft to the server.
+    pub fn artist_edit_save_bio(&mut self, ctx: &Context) {
+        let Some(api) = self.artist_api() else {
+            if let Some(dlg) = self.artist_edit.as_mut() {
+                dlg.error = Some("The server is not connected.".into());
+            }
+            return;
+        };
+        let Some(dlg) = self.artist_edit.as_mut() else { return };
+        if dlg.busy {
+            return;
+        }
+        let name = dlg.name.clone();
+        let bio = dlg.bio_draft.clone();
+        dlg.busy = true;
+        dlg.error = None;
+        dlg.message = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(ArtistProfile, ArtistArt), String> {
+                api.save_artist_bio(&name, &bio).map_err(|e| e.message())?;
+                Self::reload_artist_profile(&api, &name)
+            })();
+            let _ = tx.send(Msg::ArtistEditFinished { result, message: "Biography saved".into(), toast: false });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Save all five social links from the edit dialog.
+    pub fn artist_edit_save_social(&mut self, ctx: &Context) {
+        let Some(api) = self.artist_api() else {
+            if let Some(dlg) = self.artist_edit.as_mut() {
+                dlg.error = Some("The server is not connected.".into());
+            }
+            return;
+        };
+        let Some(dlg) = self.artist_edit.as_mut() else { return };
+        if dlg.busy {
+            return;
+        }
+        let name = dlg.name.clone();
+        let mut map = serde_json::Map::new();
+        for (key, value) in &dlg.social {
+            map.insert(key.clone(), Value::String(value.trim().to_string()));
+        }
+        let social = Value::Object(map);
+        dlg.busy = true;
+        dlg.error = None;
+        dlg.message = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(ArtistProfile, ArtistArt), String> {
+                api.save_artist_social(&name, &social).map_err(|e| e.message())?;
+                Self::reload_artist_profile(&api, &name)
+            })();
+            let _ = tx.send(Msg::ArtistEditFinished { result, message: "Links saved".into(), toast: false });
             ctx.request_repaint();
         });
     }
@@ -5088,7 +6994,22 @@ impl App {
         let http = self.http.clone();
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
-            let result = load_remote_album_work(&http, session.as_ref(), &key);
+            let cached_page = read_page_cache::<RemoteAlbumPage>("album", &key);
+            if let Some(page) = cached_page.clone() {
+                let _ = tx.send(Msg::RemoteAlbumCached { key: key.clone(), page });
+                ctx.request_repaint();
+            }
+            let fetched = load_remote_album_work(&http, session.as_ref(), &key);
+            let result = match fetched {
+                Ok(page) => {
+                    write_page_cache("album", &key, &page);
+                    Ok(page)
+                }
+                Err(e) => match cached_page {
+                    Some(page) => Ok(page),
+                    None => Err(e),
+                },
+            };
             if crate::perf_enabled() {
                 eprintln!("[perf] album page {key:?} took {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
             }
@@ -5102,28 +7023,55 @@ impl App {
         if self.similar_loading {
             return;
         }
-        let Some(session) = self.session.clone() else {
-            return;
-        };
         self.similar_loading = true;
         self.similar_error = None;
-        let api = Api::new(self.http.clone(), session.base_url.clone(), Some(session.token.clone()));
+        let api = self.session.clone().map(|session| {
+            Api::new(self.http.clone(), session.base_url.clone(), Some(session.token.clone()))
+        });
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let artist_c = artist.clone();
         let title_c = title.clone();
         std::thread::spawn(move || {
+            let cache_key = format!(
+                "{}|{}",
+                artist_c.trim().to_lowercase(),
+                title_c.trim().to_lowercase()
+            );
+            let cached = read_page_cache::<Vec<RemoteSong>>("similar", &cache_key)
+                .filter(|songs| !songs.is_empty());
+            if let Some(songs) = cached.clone() {
+                let _ = tx.send(Msg::SimilarCached {
+                    artist: artist_c.clone(),
+                    title: title_c.clone(),
+                    result: songs,
+                });
+                ctx.request_repaint();
+            }
             // Read the YouTube mix on this computer first; use the server when
             // the local helper cannot provide it.
             let started = std::time::Instant::now();
             let mut source = "local youtube";
             let mut local_error = String::new();
-            let result = network::direct::youtube_similar(&artist_c, &title_c, 20)
+            let fetched = network::direct::youtube_similar(&artist_c, &title_c, 20)
                 .or_else(|e| {
                     local_error = e;
                     source = "server";
+                    let api = api.as_ref().ok_or_else(|| "No server session".to_string())?;
                     api.similar_tracks(&artist_c, &title_c, 20).map_err(|e| e.message())
                 });
+            let result = match fetched {
+                Ok(songs) => {
+                    if !songs.is_empty() {
+                        write_page_cache("similar", &cache_key, &songs);
+                    }
+                    Ok(songs)
+                }
+                Err(e) => match cached {
+                    Some(songs) => Ok(songs),
+                    None => Err(e),
+                },
+            };
             if crate::perf_enabled() {
                 eprintln!(
                     "[perf] similar ({source}) took {:.0} ms{}",
@@ -5174,25 +7122,110 @@ impl App {
         self.remote_resolving.clear();
     }
 
-    pub fn load_lyrics(&mut self, ctx: &Context, track_id: &str) {
-        if let Some((id, _)) = &self.lyrics {
-            if id == track_id {
-                return;
+    /// Artist, title, album and duration for a track id, from the queue or library.
+    fn lyrics_track_info(&self, track_id: &str) -> Option<(String, String, String, f64)> {
+        if let Some(item) = self.player.items.iter().find(|it| it.track.id == track_id) {
+            let t = &item.track;
+            return Some((t.display_artist(), t.display_title(), t.album.clone(), t.duration));
+        }
+        if let Some(t) = self.tracks.iter().find(|t| t.id == track_id) {
+            return Some((t.display_artist(), t.display_title(), t.album.clone(), t.duration));
+        }
+        if let Some(t) = self
+            .playlist_view
+            .as_ref()
+            .and_then(|(_, _, tracks)| tracks.iter().find(|t| t.id == track_id))
+        {
+            return Some((t.display_artist(), t.display_title(), t.album.clone(), t.duration));
+        }
+        if let Some(id) = track_id.strip_prefix("local:") {
+            if let Some(l) = self.local_tracks.iter().find(|l| l.id == id) {
+                return Some((l.display_artist(), l.display_title(), l.album.clone(), l.duration));
             }
         }
-        self.lyrics_loading = true;
-        let Some(session) = self.session.clone() else {
-            self.lyrics = Some((track_id.to_string(), Lyrics::default()));
+        None
+    }
+
+    /// Reads a saved `.lrc` file next to a local audio file, when one exists.
+    fn local_lrc_for_track(&self, track_id: &str) -> Option<String> {
+        let audio = self.local_path_for_track(track_id)?;
+        let lrc = audio.with_extension("lrc");
+        std::fs::read_to_string(lrc).ok()
+    }
+
+    pub fn ensure_current_lyrics(&mut self, ctx: &Context) {
+        if let Some(item) = self.player.current() {
+            let track_id = item.track.id.clone();
+            self.load_lyrics(ctx, &track_id);
+        }
+    }
+
+    /// Loads lyrics for any track: saved local sidecar, the server for library
+    /// songs, then a direct LRCLIB search for streamed and missing lyrics.
+    pub fn load_lyrics(&mut self, ctx: &Context, track_id: &str) {
+        if let Some(cached) = self.lyrics_cache.get(track_id).cloned() {
+            if !matches!(&self.lyrics, Some((id, _)) if id == track_id) {
+                self.lyrics = Some((track_id.to_string(), cached));
+            }
+            if self.lyrics_pending.as_deref() == Some(track_id) {
+                self.lyrics_pending = None;
+                self.lyrics_loading = false;
+            }
+            return;
+        }
+        if self.lyrics_pending.as_deref() == Some(track_id) {
+            self.lyrics_loading = true;
+            return;
+        }
+        if self.lyrics_attempted.contains(track_id) {
+            if !matches!(&self.lyrics, Some((id, _)) if id == track_id) {
+                self.lyrics = Some((track_id.to_string(), Lyrics::default()));
+            }
             self.lyrics_loading = false;
             return;
-        };
+        }
+        self.lyrics_attempted.insert(track_id.to_string());
+        self.lyrics_pending = Some(track_id.to_string());
+        self.lyrics_loading = true;
+        let local_text = self.local_lrc_for_track(track_id);
+        let info = self.lyrics_track_info(track_id);
+        let allow_server = !track_id.starts_with("remote:")
+            && !track_id.starts_with("local:")
+            && self.session.is_some()
+            && !self.store.settings.simulate_server_down;
+        let session = if allow_server { self.session.clone() } else { None };
         let http = self.http.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let id = track_id.to_string();
         std::thread::spawn(move || {
-            let api = Api::new(http, session.base_url.clone(), Some(session.token.clone())).with_web_cookie(&session.web_cookie);
-            let lyrics = api.lyrics(&id).unwrap_or_default();
+            let mut lyrics = Lyrics::default();
+            if let Some(text) = local_text {
+                let lines = LrcParser::parse(&text);
+                if !lines.is_empty() {
+                    lyrics = Lyrics { synced: lines, plain: String::new() };
+                } else if !text.trim().is_empty() {
+                    lyrics = Lyrics { synced: Vec::new(), plain: text.trim().to_string() };
+                }
+            }
+            if lyrics.is_empty() {
+                if let Some(session) = session.as_ref() {
+                    let api = Api::new(http.clone(), session.base_url.clone(), Some(session.token.clone()))
+                        .with_web_cookie(&session.web_cookie);
+                    if let Ok(found) = api.lyrics(&id) {
+                        if !found.is_empty() {
+                            lyrics = found;
+                        }
+                    }
+                }
+            }
+            if lyrics.is_empty() {
+                if let Some((artist, title, album, duration)) = info {
+                    if let Ok(found) = crate::network::direct::lrclib_lyrics(&artist, &title, &album, duration) {
+                        lyrics = found;
+                    }
+                }
+            }
             let _ = tx.send(Msg::Lyrics { track_id: id, lyrics });
             ctx.request_repaint();
         });
@@ -5245,6 +7278,12 @@ impl App {
             } else {
                 None
             }
+        } else if let Some(url) = base_key.strip_prefix("authurl:") {
+            if blocked {
+                None
+            } else {
+                Some((url.to_string(), session.as_ref().map(|s| s.token.clone())))
+            }
         } else if let Some(url) = base_key.strip_prefix("url:") {
             Some((url.to_string(), None))
         } else {
@@ -5252,7 +7291,7 @@ impl App {
         };
         // Local covers and direct URL covers share one cache across sessions.
         let local_audio = base_key.strip_prefix("track:").and_then(|id| self.local_path_for_track(id));
-        let cache_base = if base_key.starts_with("url:") || base_key.starts_with("track:local:") {
+        let cache_base = if base_key.starts_with("url:") || base_key.starts_with("authurl:") || base_key.starts_with("track:local:") {
             ""
         } else {
             base_url.as_str()
@@ -5271,12 +7310,15 @@ impl App {
         }
         let http = http.clone();
         std::thread::spawn(move || {
-            let decode = |bytes: &[u8]| -> Result<(Vec<u8>, u32, u32), ()> {
+            let decode = |bytes: &[u8]| -> Result<(Vec<u8>, u32, u32, Option<crate::ui::palette::CoverPalette>), ()> {
                 match image::load_from_memory(bytes) {
                     Ok(img) => {
                         let rgba = img.to_rgba8();
                         let (w, h) = rgba.dimensions();
-                        Ok((rgba.into_raw(), w, h))
+                        // The palette scans every pixel. Do it here on the worker
+                        // thread, never on the UI thread.
+                        let palette = crate::ui::palette::extract_palette(rgba.as_raw());
+                        Ok((rgba.into_raw(), w, h, palette))
                     }
                     Err(_) => Err(()),
                 }
@@ -5337,14 +7379,15 @@ impl App {
         if !StreamVideo::is_video_id(video_id) || !self.cover_upgrades.insert(track_id.to_string()) {
             return;
         }
-        let already_best = self
-            .player
-            .items
-            .iter()
-            .find(|it| it.track.id == track_id)
-            .map(|it| it.track.cover_url.contains("maxresdefault"))
-            .unwrap_or(false);
-        if already_best {
+        let current = self.player.items.iter().find(|it| it.track.id == track_id);
+        let current_cover = current.map(|it| it.track.cover_url.trim().to_string()).unwrap_or_default();
+        let is_youtube_cover = current_cover.contains("i.ytimg.com") || current_cover.contains("img.youtube.com");
+        let has_own_cover = current.map(|it| it.track.has_cover).unwrap_or(false)
+            || (!current_cover.is_empty() && !is_youtube_cover);
+        let already_best = current_cover.contains("maxresdefault");
+        // Keep album or library cover art. Only fetch a YouTube cover when no
+        // other cover art is known, or to replace a smaller YouTube thumbnail.
+        if has_own_cover || already_best {
             self.cover_upgrades.remove(track_id);
             return;
         }
@@ -5488,11 +7531,123 @@ impl App {
         spawn_cover_priming(self.http.clone(), session.base_url, session.token, track_ids, playlist_covers);
     }
 
+    /// Cover key for the player UI. While the new song's cover loads, keep
+    /// using the previous song's cover instead of showing an empty placeholder.
+    pub fn player_cover_key(&mut self, ctx: &Context, actual: Option<&str>) -> Option<String> {
+        let Some(key) = actual else {
+            self.player_last_cover_key = None;
+            return None;
+        };
+        let sized = crate::ui::sized_cover_key(key, 600.0);
+        self.ensure_cover(ctx, &sized, 600.0);
+        let loading = matches!(self.covers.get(&sized), None | Some(CoverState::Loading));
+        if loading {
+            if let Some(previous) = self.player_last_cover_key.clone() {
+                return Some(previous);
+            }
+        } else {
+            self.player_last_cover_key = Some(key.to_string());
+        }
+        Some(key.to_string())
+    }
+
     pub fn cover_texture(&self, key: &str) -> Option<&TextureHandle> {
         match self.covers.get(key) {
             Some(CoverState::Ready(t)) => Some(t),
             _ => None,
         }
+    }
+
+    /// Applies fuller Deezer metadata to a song that was found through YouTube.
+    /// Missing or video-only fields are filled, but real album art and library
+    /// details stay as they are.
+    fn apply_deezer_track_info(&mut self, ctx: &Context, track_id: &str, info: &crate::model::RemoteSong) {
+        let artists_text = info.artist();
+        let fill = |track: &mut Track| -> bool {
+            let mut changed = false;
+            let is_remote = track.id.starts_with("remote:");
+            let cover = track.cover_url.trim().to_string();
+            let youtube_cover = cover.contains("i.ytimg.com") || cover.contains("img.youtube.com");
+            let weak_remote = is_remote && (cover.is_empty() || youtube_cover || track.album.trim().is_empty());
+            let info_title = info.title.trim();
+            if !info_title.is_empty() {
+                if track.title.trim().is_empty() || (weak_remote && track.title.trim() != info_title) {
+                    track.title = info_title.to_string();
+                    changed = true;
+                }
+            }
+            if !artists_text.trim().is_empty() {
+                let weak_artist = track.artist.trim().is_empty()
+                    || (weak_remote && track.artist.trim() != artists_text.trim());
+                if weak_artist {
+                    track.artist = artists_text.trim().to_string();
+                    if !info.artists.is_empty() {
+                        track.artists = info.artists.clone();
+                    }
+                    changed = true;
+                }
+            }
+            if track.artists.is_empty() && !info.artists.is_empty() {
+                track.artists = info.artists.clone();
+                changed = true;
+            }
+            if track.album.trim().is_empty() && !info.album.trim().is_empty() {
+                track.album = info.album.trim().to_string();
+                changed = true;
+            }
+            if track.duration <= 0.0 && info.duration_seconds > 0 {
+                track.duration = info.duration_seconds as f64;
+                changed = true;
+            }
+            if !info.cover_url.trim().is_empty()
+                && !track.has_cover
+                && (cover.is_empty() || youtube_cover)
+                && cover != info.cover_url.trim()
+            {
+                track.cover_url = info.cover_url.trim().to_string();
+                changed = true;
+            }
+            changed
+        };
+        let mut changed = false;
+        for track in self.tracks.iter_mut() {
+            if track.id == track_id {
+                changed |= fill(track);
+            }
+        }
+        let mut library_changed = false;
+        if let Some(lib) = self.store.library.as_mut() {
+            for track in lib.tracks.iter_mut() {
+                if track.id == track_id {
+                    library_changed |= fill(track);
+                }
+            }
+        }
+        changed |= library_changed;
+        if let Some((_, _, tracks)) = self.playlist_view.as_mut() {
+            for track in tracks.iter_mut() {
+                if track.id == track_id {
+                    let _ = fill(track);
+                }
+            }
+        }
+        for item in self.player.items.iter_mut() {
+            if item.track.id == track_id {
+                let before = item.track.cover_url.clone();
+                if fill(&mut item.track) && item.track.cover_url != before {
+                    item.cover_url = Some(item.track.cover_url.clone());
+                }
+            }
+        }
+        if changed {
+            if library_changed {
+                self.store.save();
+            }
+            self.data_version = self.data_version.wrapping_add(1);
+            self.rebuild_derived();
+            self.playlist_view = None;
+        }
+        ctx.request_repaint();
     }
 
     /// Fills missing song details from a YouTube match without replacing
@@ -5558,6 +7713,38 @@ impl App {
     pub fn handle_messages(&mut self, ctx: &Context) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                Msg::MediaControl(event) => {
+                    if let Some(action) = self.media.handle_event(event) {
+                        match action {
+                            crate::media_controls::MediaAction::Toggle => {
+                                if self.player.loaded {
+                                    self.player.toggle();
+                                }
+                            }
+                            crate::media_controls::MediaAction::Play => self.player.play(),
+                            crate::media_controls::MediaAction::Pause => self.player.pause(),
+                            crate::media_controls::MediaAction::Next => self.player.next(true),
+                            crate::media_controls::MediaAction::Previous => self.player.previous(),
+                            crate::media_controls::MediaAction::SeekTo(ms) => {
+                                self.player.seek(ms.clamp(0, self.player.duration_ms.max(0)));
+                            }
+                            crate::media_controls::MediaAction::SeekBy(delta) => {
+                                let target = (self.player.position_ms + delta)
+                                    .clamp(0, self.player.duration_ms.max(0));
+                                self.player.seek(target);
+                            }
+                            crate::media_controls::MediaAction::SetVolume(v) => {
+                                self.player.volume = v.clamp(0.0, 1.0);
+                                self.audio.set_volume(self.player.volume);
+                                if self.player.volume > 0.001 {
+                                    self.unmuted_volume = self.player.volume;
+                                }
+                                self.save();
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
+                }
                 Msg::WebLogin(result) => {
                     self.server_settings.login_busy = false;
                     match result {
@@ -5567,7 +7754,7 @@ impl App {
                             }
                             self.save();
                             self.server_settings.login_error = None;
-                            self.server_settings.message = Some(("Signed in to the web session".into(), true));
+                            self.server_settings.message = Some(("Signed in to the server session".into(), true));
                             self.server_settings.loaded = false;
                             self.server_settings.loading = false;
                             self.server_settings.error = None;
@@ -5643,7 +7830,8 @@ impl App {
                                     let mode = match t {
                                         "light" => Some(ThemeMode::Light),
                                         "system" => Some(ThemeMode::System),
-                                        "dark" | "grey" => Some(ThemeMode::Dark),
+                                        "grey" => Some(ThemeMode::Grey),
+                                        "dark" => Some(ThemeMode::Dark),
                                         _ => None,
                                     };
                                     if let Some(mode) = mode {
@@ -5693,6 +7881,10 @@ impl App {
                                     self.account.devices = value;
                                     String::new()
                                 }
+                                "revoke-device" => {
+                                    self.load_account_devices(ctx);
+                                    "App unpaired".to_string()
+                                }
                                 "sign-out-everywhere" => {
                                     self.sign_out(ctx);
                                     "Signed out everywhere".to_string()
@@ -5706,6 +7898,8 @@ impl App {
                         Err(e) => {
                             if what == "devices" {
                                 self.account.devices_error = Some(e);
+                            } else if what == "revoke-device" {
+                                self.account.message = Some((e, false));
                             } else {
                                 self.account.message = Some((e, false));
                             }
@@ -5921,14 +8115,18 @@ impl App {
                     self.connect.busy = false;
                     self.connect.error = Some(e);
                 }
-                Msg::Synced { library, albums: new_albums, artists: new_artists, mut playlists, likes, server_info, error } => {
+                Msg::Synced { library, albums: new_albums, artists: new_artists, mut playlists, likes, server_info, watches, error } => {
                     let _ = (&new_albums, &new_artists);
+                    if !watches.is_empty() {
+                        self.monitor_watches = watches;
+                    }
                     if let Some(info) = server_info {
                         self.apply_server_info(info);
                     }
                     let was_offline = self.server_offline;
                     self.syncing = false;
                     self.syncing_initial = false;
+                    let sync_again = std::mem::take(&mut self.sync_after_queue);
                     let simulated = self.store.settings.simulate_server_down;
                     self.server_offline = simulated || error.is_some();
                     let had_library = library.is_some();
@@ -5963,6 +8161,15 @@ impl App {
                     }
                     self.data_version = self.data_version.wrapping_add(1);
                     self.rebuild_derived();
+                    if self.chart.is_none() && !self.chart_loading {
+                        self.load_chart(ctx);
+                    }
+                    if self.stats.data.is_none() && !self.stats.loading {
+                        self.load_stats(ctx, self.stats.days, false);
+                    }
+                    if !self.artists.is_empty() {
+                        self.ensure_discover_suggestions(ctx);
+                    }
                     self.last_synced_at = Some(Instant::now());
                     self.store.playlists = self.playlists.clone();
                     self.store.likes = self.likes.clone();
@@ -5979,6 +8186,9 @@ impl App {
                         // Fill missing covers while the server is online so they
                         // still show after the next disconnect.
                         self.prime_cover_cache();
+                    }
+                    if sync_again && !simulated && self.server_offline == false {
+                        self.start_sync(ctx, false);
                     }
                 }
                 Msg::LocalScanned { folder, result } => {
@@ -6036,7 +8246,7 @@ impl App {
                             self.rebuild_derived();
                             self.store.local_tracks = self.local_tracks.clone();
                             self.store.save();
-                            self.toast(format!("Saved {job_title} to this computer."));
+                            self.toast(format!("Saved {job_title} locally."));
                         }
                         Err(e) => {
                             if let Some(job) = self.local_jobs.iter_mut().find(|j| j.id == id) {
@@ -6070,6 +8280,11 @@ impl App {
                     self.store.likes = self.likes.clone();
                     self.store.save();
                 }
+                Msg::ServerSearchPartial { query, generation, result } => {
+                    if generation == self.search.server_generation && query == self.search.server_query {
+                        self.search.server_result = Some(Ok(Arc::new(result)));
+                    }
+                }
                 Msg::ServerSearch { query, generation, result } => {
                     if generation == self.search.server_generation && query == self.search.server_query {
                         self.search.server_result = Some(result.map_err(|e| e));
@@ -6083,11 +8298,27 @@ impl App {
                     }
                 }
                 Msg::Lyrics { track_id, lyrics } => {
-                    self.lyrics_loading = false;
-                    self.lyrics = Some((track_id, lyrics));
+                    self.lyrics_cache.insert(track_id.clone(), lyrics.clone());
+                    let is_pending = self.lyrics_pending.as_deref() == Some(track_id.as_str());
+                    if is_pending {
+                        self.lyrics_pending = None;
+                        self.lyrics_loading = false;
+                    }
+                    let is_current = self
+                        .player
+                        .current()
+                        .map(|it| it.track.id == track_id)
+                        .unwrap_or(false);
+                    if is_pending || is_current {
+                        self.lyrics = Some((track_id, lyrics));
+                    }
                 }
                 Msg::Cover { key, result } => match result {
-                    Ok((rgba, w, h)) => {
+                    Ok((rgba, w, h, palette)) => {
+                        if let Some(palette) = palette {
+                            let base = key.split('@').next().unwrap_or(&key).to_string();
+                            self.cover_palettes.insert(base, palette);
+                        }
                         let image = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
                         let handle = ctx.load_texture(format!("cover:{key}"), image, TextureOptions::LINEAR);
                         self.covers.insert(key, CoverState::Ready(handle));
@@ -6107,11 +8338,78 @@ impl App {
                     Err(e) => self.toast(format!("Could not queue the download: {e}")),
                 },
                 Msg::ServerQueue(result) => {
+                    let was_loaded = self.queue_loaded;
+                    let old_statuses: HashMap<String, ServerJobStatus> = self
+                        .queue_jobs
+                        .iter()
+                        .map(|j| (j.song_id.clone(), j.status))
+                        .collect();
                     self.queue_loading = false;
                     self.queue_loaded = true;
                     match result {
-                        Ok(jobs) => self.queue_jobs = jobs,
+                        Ok(jobs) => {
+                            let newly_done = was_loaded
+                                && jobs.iter().any(|job| {
+                                    job.status == ServerJobStatus::Done
+                                        && old_statuses.get(&job.song_id).copied()
+                                            != Some(ServerJobStatus::Done)
+                                });
+                            self.queue_jobs = jobs;
+                            // Finished server downloads are now in the library.
+                            // Refresh the library and cached lookups so lists,
+                            // suggestions and the player show the new state.
+                            if newly_done {
+                                self.library_lookup.clear();
+                                self.library_lookup_version = 0;
+                                self.library_lookup_generation =
+                                    self.library_lookup_generation.wrapping_add(1);
+                                if self.syncing {
+                                    self.sync_after_queue = true;
+                                } else {
+                                    self.start_sync(ctx, false);
+                                }
+                            }
+                            let keys: Vec<String> = self.server_track_queued.iter().cloned().collect();
+                            for key in keys {
+                                let found = self
+                                    .player
+                                    .items
+                                    .iter()
+                                    .find(|it| it.track.id == key)
+                                    .map(|it| (it.track.clone(), it.video_id.clone()))
+                                    .or_else(|| {
+                                        self.tracks
+                                            .iter()
+                                            .find(|t| t.id == key)
+                                            .map(|t| (t.clone(), None))
+                                    });
+                                if let Some((track, video)) = found {
+                                    if matches!(
+                                        self.server_download_status(&track, video.as_deref()),
+                                        Some(ServerJobStatus::Done | ServerJobStatus::Error)
+                                    ) {
+                                        self.server_track_queued.remove(&key);
+                                    }
+                                }
+                            }
+                        }
                         Err(e) => self.toast(format!("Could not load the queue: {e}")),
+                    }
+                }
+                Msg::ServerQueueState(result) => {
+                    if let Ok(value) = result {
+                        self.apply_queue_state(&value);
+                    }
+                }
+                Msg::QueueStateAction(result) => {
+                    self.queue_state_busy = false;
+                    match result {
+                        Ok(value) => {
+                            self.apply_queue_state(&value);
+                            self.toast(if self.queue_paused { "Downloads paused" } else { "Downloads resumed" });
+                            self.refresh_queue(ctx, true);
+                        }
+                        Err(e) => self.toast(format!("Could not change the queue: {e}")),
                     }
                 }
                 Msg::ServerTracksQueued { keys, title, result } => match result {
@@ -6152,19 +8450,168 @@ impl App {
                         }
                     }
                 }
-                Msg::RemoteArtist { key, result } => {
-                    if self.remote_artist.as_ref().map(|v| v.key == key).unwrap_or(false) {
-                        if let Some(v) = self.remote_artist.as_mut() {
-                            v.loading = false;
-                            match result {
-                                Ok(page) => {
-                                    v.data = Some(Arc::new(page));
-                                    v.error = None;
-                                    v.loaded_at = Some(Instant::now());
+                Msg::ArtistClientProfile { key, result } => {
+                    let apply = |v: &mut RemoteArtistView| {
+                        if let Some(found) = &result {
+                            v.client_profile = Some(found.profile.clone());
+                            if !found.photo_url.trim().is_empty() {
+                                v.client_photo = Some(found.photo_url.clone());
+                            }
+                            if !found.banner_url.trim().is_empty() {
+                                v.client_banner = Some(found.banner_url.clone());
+                            }
+                            v.profile_loading = false;
+                        }
+                    };
+                    self.update_artist_view(&key, apply);
+                }
+                Msg::ArtistProfileLoaded { key, result, seeding } => {
+                    let apply = |v: &mut RemoteArtistView| {
+                        if let Ok((profile, art)) = &result {
+                            v.profile = Some(profile.clone());
+                            v.art = Some(art.clone());
+                        }
+                        if !seeding {
+                            v.profile_loading = false;
+                        }
+                    };
+                    self.update_artist_view(&key, apply);
+                }
+                Msg::ArtistArtCandidates { kind, result } => {
+                    if let Some(dlg) = self.artist_edit.as_mut() {
+                        let result_idx = if kind == "banner" { 1 } else { 0 };
+                        dlg.requesting[result_idx] = false;
+                        let active_idx = if dlg.tab == 1 { 1 } else { 0 };
+                        match result {
+                            Ok(list) => {
+                                dlg.cached_results[result_idx] = Some(list.clone());
+                                if dlg.tab <= 1 && active_idx == result_idx {
+                                    dlg.searching = false;
+                                    dlg.candidates = list;
+                                    if dlg.candidates.is_empty() {
+                                        dlg.message = Some("No photo candidates found.".into());
+                                    }
                                 }
-                                Err(e) => v.error = Some(e),
+                            }
+                            Err(e) => {
+                                dlg.cached_results[result_idx] = None;
+                                if dlg.tab <= 1 && active_idx == result_idx {
+                                    dlg.searching = false;
+                                    dlg.error = Some(e);
+                                }
                             }
                         }
+                    }
+                }
+                Msg::ArtistBioPreview { result } => {
+                    if let Some(dlg) = self.artist_edit.as_mut() {
+                        dlg.busy = false;
+                        match result {
+                            Ok(bio) => {
+                                if bio.trim().is_empty() {
+                                    dlg.message = None;
+                                    dlg.error = Some("That service has no biography for this artist.".into());
+                                } else {
+                                    dlg.bio_draft = bio;
+                                    dlg.message = Some("Biography loaded. Click Save to keep it.".into());
+                                    dlg.error = None;
+                                }
+                            }
+                            Err(e) => {
+                                dlg.message = None;
+                                dlg.error = Some(e);
+                            }
+                        }
+                    }
+                }
+                Msg::ArtistWatchChecked { key, result } => {
+                    if let Some(v) = self.remote_artist.as_mut().filter(|v| v.key == key) {
+                        if let Ok(found) = result {
+                            v.watch_id = found;
+                        }
+                    }
+                }
+                Msg::ArtistWatchChanged { key, watched, result } => {
+                    if let Some(v) = self.remote_artist.as_mut().filter(|v| v.key == key) {
+                        v.watch_busy = false;
+                    }
+                    match result {
+                        Ok(id) => {
+                            if let Some(v) = self.remote_artist.as_mut().filter(|v| v.key == key) {
+                                v.watch_id = if watched { id } else { None };
+                            }
+                            if watched {
+                                let name = self
+                                    .remote_artist
+                                    .as_ref()
+                                    .and_then(|v| v.data.as_ref())
+                                    .map(|p| p.info.name.clone())
+                                    .unwrap_or_default();
+                                self.toast(format!("Watching {name} for new releases."));
+                            } else {
+                                self.toast("Stopped watching this artist.");
+                            }
+                        }
+                        Err(e) => self.toast(format!("Could not update artist watch: {e}")),
+                    }
+                }
+                Msg::ArtistEditFinished { result, message, toast } => {
+                    if toast {
+                        self.toast(message.clone());
+                    }
+                    match result {
+                        Ok((profile, art)) => {
+                            if let Some(v) = self.remote_artist.as_mut() {
+                                v.profile = Some(profile.clone());
+                                v.art = Some(art.clone());
+                            }
+                            if let Some(dlg) = self.artist_edit.as_mut() {
+                                dlg.profile = profile;
+                                dlg.art = art;
+                                dlg.busy = false;
+                                dlg.message = Some(message);
+                                dlg.error = None;
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(dlg) = self.artist_edit.as_mut() {
+                                dlg.busy = false;
+                                dlg.message = None;
+                                dlg.error = Some(e);
+                            }
+                        }
+                    }
+                }
+                Msg::RemoteArtistCached { key, page } => {
+                    let page = Arc::new(page);
+                    let apply = |v: &mut RemoteArtistView| {
+                        if v.key == key.as_str() && v.loading {
+                            v.data = Some(page.clone());
+                            v.error = None;
+                            v.loaded_at = Some(Instant::now());
+                        }
+                    };
+                    self.update_artist_view(&key, apply);
+                }
+                Msg::RemoteArtist { key, result } => {
+                    let apply = |v: &mut RemoteArtistView| {
+                        v.loading = false;
+                        match &result {
+                            Ok(page) => {
+                                v.data = Some(Arc::new(page.clone()));
+                                v.error = None;
+                                v.loaded_at = Some(Instant::now());
+                            }
+                            Err(e) => v.error = Some(e.clone()),
+                        }
+                    };
+                    self.update_artist_view(&key, apply);
+                }
+                Msg::RemoteAlbumCached { key, page } => {
+                    if let Some(v) = self.remote_album.as_mut().filter(|v| v.key == key && v.loading) {
+                        v.data = Some(Arc::new(page));
+                        v.error = None;
+                        v.loaded_at = Some(Instant::now());
                     }
                 }
                 Msg::RemoteAlbum { key, result } => {
@@ -6173,13 +8620,20 @@ impl App {
                         match result {
                             Ok(page) => {
                                 self.ensure_library_keys();
-                                let complete = !page.tracks.is_empty()
-                                    && self
-                                        .library_keys
-                                        .as_ref()
-                                        .map(|(_, k)| page.tracks.iter().all(|s| k.has_song(s)))
-                                        .unwrap_or(false);
-                                self.album_checks.insert(key, complete);
+                                let have = self
+                                    .library_keys
+                                    .as_ref()
+                                    .map(|(_, k)| page.tracks.iter().filter(|s| k.has_song(s)).count())
+                                    .unwrap_or(0);
+                                let total = page.tracks.len();
+                                let check = if total > 0 && have >= total {
+                                    AlbumCheck::Complete
+                                } else if have > 0 {
+                                    AlbumCheck::Partial { have, total }
+                                } else {
+                                    AlbumCheck::Missing
+                                };
+                                self.album_checks.insert(key, check);
                                 if let Some(v) = self.remote_album.as_mut() {
                                     v.loading = false;
                                     v.data = Some(Arc::new(page));
@@ -6196,9 +8650,9 @@ impl App {
                         }
                     }
                 }
-                Msg::AlbumChecked { key, complete } => {
+                Msg::AlbumChecked { key, check } => {
                     self.album_checks_pending.remove(&key);
-                    self.album_checks.insert(key, complete);
+                    self.album_checks.insert(key, check);
                 }
                 Msg::QueueAction(result) => {
                     match result {
@@ -6210,6 +8664,15 @@ impl App {
                         Err(e) => self.toast(format!("Queue action failed: {e}")),
                     }
                 }
+                Msg::SimilarCached { artist, title, result } => {
+                    if self.similar_loading
+                        && self.similar_artist.trim() == artist.trim()
+                        && self.similar_title.trim() == title.trim()
+                    {
+                        self.similar_result = Some(result);
+                        self.similar_error = None;
+                    }
+                }
                 Msg::Similar { artist, title, result } => {
                     self.similar_loading = false;
                     self.similar_for = format!("{artist}\n{title}");
@@ -6219,8 +8682,152 @@ impl App {
                             self.similar_error = None;
                         }
                         Err(e) => {
-                            self.similar_result = None;
-                            self.similar_error = Some(e);
+                            if self.similar_result.is_none() {
+                                self.similar_error = Some(e);
+                            }
+                        }
+                    }
+                }
+                Msg::LibraryLookup { generation, requested, result } => {
+                    if generation != self.library_lookup_generation {
+                        continue;
+                    }
+                    self.library_lookup_loading = false;
+                    match result {
+                        Ok(mut rows) => {
+                            for row in rows.iter_mut() {
+                                if row.id.is_empty() {
+                                    if let Some(lib) = self
+                                        .tracks
+                                        .iter()
+                                        .find(|t| !t.file.is_empty() && t.file == row.file)
+                                    {
+                                        row.id = lib.id.clone();
+                                        if row.playlists.is_empty() {
+                                            row.playlists = lib.playlists.clone();
+                                        }
+                                        if !row.has_cover {
+                                            row.has_cover = lib.has_cover;
+                                        }
+                                    }
+                                }
+                            }
+                            for song in requested {
+                                let key = Self::library_lookup_key(&song);
+                                let mut found = rows
+                                    .iter()
+                                    .find(|t| LibraryKeys::track_matches_song(t, &song))
+                                    .cloned();
+                                if let Some(row) = found.as_mut() {
+                                    if row.id.is_empty() {
+                                        if let Some(lib) = self.local_track_match(&song) {
+                                            row.id = lib.id.clone();
+                                            if row.playlists.is_empty() {
+                                                row.playlists = lib.playlists.clone();
+                                            }
+                                        }
+                                    }
+                                }
+                                if found.is_none() {
+                                    found = self.local_track_match(&song);
+                                }
+                                self.library_lookup.insert(key, found);
+                            }
+                        }
+                        Err(_) => {
+                            for song in requested {
+                                let key = Self::library_lookup_key(&song);
+                                let found = self.local_track_match(&song);
+                                self.library_lookup.insert(key, found);
+                            }
+                        }
+                    }
+                }
+                Msg::PlaylistSuggestionsCached { name, for_version, songs } => {
+                    if let Some(state) = self.playlist_suggestions.get_mut(&name) {
+                        if state.for_version == for_version && state.songs.is_empty() && !songs.is_empty() {
+                            state.seen.extend(songs.iter().map(Self::suggestion_song_key));
+                            state.songs = songs;
+                            state.loaded_at = Some(Instant::now());
+                            state.error = None;
+                        }
+                    }
+                }
+                Msg::PlaylistSuggestions { name, result } => {
+                    let mut swap_songs: Option<Vec<RemoteSong>> = None;
+                    let auto_fill = self.store.settings.auto_fill_queue;
+                    if let Some(state) = self.playlist_suggestions.get_mut(&name) {
+                        state.loading = false;
+                        state.loaded_at = Some(Instant::now());
+                        let replace_queue = state.replace_queue && auto_fill;
+                        state.replace_queue = false;
+                        match result {
+                            Ok(songs) => {
+                                state.seen.extend(songs.iter().map(Self::suggestion_song_key));
+                                state.songs = songs;
+                                state.error = None;
+                                if replace_queue {
+                                    swap_songs = Some(state.songs.clone());
+                                }
+                            }
+                            Err(e) => {
+                                state.error = Some(e);
+                            }
+                        }
+                    }
+                    if let Some(songs) = swap_songs {
+                        let (removed, added) = self.replace_playlist_suggestion_queue(&name, &songs);
+                        if removed > 0 || added > 0 {
+                            self.toast(format!(
+                                "Updated the queue with {added} new suggested songs"
+                            ));
+                        }
+                        if let Some((target, serial)) = self.playlist_queue_target.clone() {
+                            if target == name {
+                                if let Some(state) = self.playlist_suggestions.get_mut(&name) {
+                                    state.appended_serial = serial;
+                                }
+                            }
+                        }
+                    } else if let Some((target, serial)) = self.playlist_queue_target.clone() {
+                        if target == name {
+                            self.append_playlist_suggestions_for_queue(&name, serial);
+                        }
+                    }
+                }
+                Msg::QueueSuggestions { generation, result } => {
+                    if generation != self.queue_refill_generation {
+                        continue;
+                    }
+                    self.queue_refill_loading = false;
+                    if !self.store.settings.auto_fill_queue {
+                        continue;
+                    }
+                    let suggestion_source = self.queue_refill_source.clone();
+                    match result {
+                        Ok(songs) => {
+                            let mut fresh: Vec<RemoteSong> = Vec::new();
+                            for song in songs {
+                                let key = Self::suggestion_song_key(&song);
+                                let track = remote_to_track(&song);
+                                if self.queue_refill_seen.contains(&key)
+                                    || self.player.items.iter().any(|it| it.track.id == track.id)
+                                {
+                                    continue;
+                                }
+                                self.queue_refill_seen.insert(key);
+                                fresh.push(song);
+                                if fresh.len() >= 8 {
+                                    break;
+                                }
+                            }
+                            let added = self.append_remote_songs_at_end(&fresh, suggestion_source.as_deref());
+                            if added == 0 {
+                                self.queue_refill_exhausted = true;
+                            }
+                        }
+                        Err(_) => {
+                            self.queue_refill_exhausted = true;
                         }
                     }
                 }
@@ -6248,6 +8855,9 @@ impl App {
                     } else if is_current {
                         self.player.audio_token = self.player.audio_token.wrapping_add(1);
                     }
+                }
+                Msg::DeezerTrackInfo { track_id, info } => {
+                    self.apply_deezer_track_info(ctx, &track_id, &info);
                 }
                 Msg::StreamFailed { track_id, error } => {
                     self.remote_resolving.retain(|id| id != &track_id);
@@ -6314,9 +8924,11 @@ impl App {
                             state.error_at = Some(Instant::now());
                         }
                     }
-                    self.data_version = self.data_version.wrapping_add(1);
+                    // Linked playlist entries only change playlist pages. The
+                    // library lists and keys do not change, so do not bump
+                    // data_version here (that would rebuild them for every
+                    // linked playlist that loads in the background).
                     self.playlist_view = None;
-                    self.rebuild_derived();
                 }
                 Msg::ServerInfo(info) => {
                     self.apply_server_info(info);
@@ -6336,6 +8948,8 @@ impl App {
                         self.stats.loading = false;
                         match result {
                             Ok(value) => {
+                                self.stats_cache_seq = self.stats_cache_seq.wrapping_add(1);
+                                self.stats.cache_loading = false;
                                 if let Some(years) = value.get("years").and_then(|v| v.as_array()) {
                                     let years: Vec<i32> = years
                                         .iter()
@@ -6358,11 +8972,35 @@ impl App {
                         }
                     }
                 }
+                Msg::StatsCache { seq, days, result } => {
+                    if seq == self.stats_cache_seq && days == self.stats.days {
+                        self.stats.cache_loading = false;
+                        if let Some(value) = result {
+                            self.stats.data = Some(value);
+                            self.stats.from_cache = true;
+                        } else if self.stats.data.is_none() && self.stats.error.is_none() {
+                            let offline = self.store.settings.simulate_server_down || self.server_offline;
+                            let no_session = self.session.is_none();
+                            let no_cookie = self
+                                .session
+                                .as_ref()
+                                .map(|s| s.web_cookie.trim().is_empty())
+                                .unwrap_or(true);
+                            if offline {
+                                self.stats.error = Some("The server is offline and no saved stats are on this computer yet.".into());
+                            } else if no_session || no_cookie {
+                                self.stats.error = Some("Stats need a signed-in server session. Sign in again with your password.".into());
+                            }
+                        }
+                    }
+                }
                 Msg::StatsYear { year, result } => {
                     if self.recap.year == Some(year) {
                         self.recap.loading = false;
                         match result {
                             Ok(value) => {
+                                self.recap_cache_seq = self.recap_cache_seq.wrapping_add(1);
+                                self.recap.cache_loading = false;
                                 self.recap.data = Some(value);
                                 self.recap.error = None;
                                 self.recap.from_cache = false;
@@ -6372,6 +9010,28 @@ impl App {
                                 if self.recap.data.is_some() {
                                     self.recap.from_cache = true;
                                 }
+                            }
+                        }
+                    }
+                }
+                Msg::RecapCache { seq, year, result } => {
+                    if seq == self.recap_cache_seq && self.recap.year == Some(year) {
+                        self.recap.cache_loading = false;
+                        if let Some(value) = result {
+                            self.recap.data = Some(value);
+                            self.recap.from_cache = true;
+                        } else if self.recap.data.is_none() && self.recap.error.is_none() {
+                            let offline = self.store.settings.simulate_server_down || self.server_offline;
+                            let no_session = self.session.is_none();
+                            let no_cookie = self
+                                .session
+                                .as_ref()
+                                .map(|s| s.web_cookie.trim().is_empty())
+                                .unwrap_or(true);
+                            if offline {
+                                self.recap.error = Some("The server is offline and no saved year recap is on this computer yet.".into());
+                            } else if no_session || no_cookie {
+                                self.recap.error = Some("Stats need a signed-in server session. Sign in again with your password.".into());
                             }
                         }
                     }
@@ -6404,7 +9064,9 @@ impl App {
                                     for entry in rd.flatten() {
                                         let name = entry.file_name();
                                         let name = name.to_string_lossy();
-                                        if name.starts_with("stats_year_") && name.ends_with(".json") {
+                                        if (name.starts_with("stats_year_") || name.starts_with("stats_"))
+                                            && name.ends_with(".json")
+                                        {
                                             let _ = std::fs::remove_file(entry.path());
                                         }
                                     }
@@ -6427,16 +9089,40 @@ impl App {
                         self.discover.loading = false;
                         match result {
                             Ok((songs, albums, artists)) => {
-                                self.discover.songs = songs;
-                                self.discover.albums = albums;
-                                self.discover.artists = artists;
+                                self.discover.songs = songs.clone();
+                                self.discover.albums = albums.clone();
+                                self.discover.artists = artists.clone();
                                 self.discover.error = None;
+                                let cache = self.store.discover_cache.get_or_insert_with(Default::default);
+                                cache.searches.insert(
+                                    query.clone(),
+                                    crate::store::CachedDiscoverSearch {
+                                        songs,
+                                        albums,
+                                        artists,
+                                        saved_at: now_unix(),
+                                    },
+                                );
+                                if cache.searches.len() > 12 {
+                                    if let Some(oldest) = cache
+                                        .searches
+                                        .iter()
+                                        .min_by_key(|(_, v)| v.saved_at)
+                                        .map(|(k, _)| k.clone())
+                                    {
+                                        cache.searches.remove(&oldest);
+                                    }
+                                }
+                                self.store.save();
                             }
                             Err(e) => {
                                 self.discover.error = Some(e);
-                                self.discover.songs.clear();
-                                self.discover.albums.clear();
-                                self.discover.artists.clear();
+                                // Keep cached results visible; clear only when there are none.
+                                if self.discover.songs.is_empty() && self.discover.albums.is_empty() && self.discover.artists.is_empty() {
+                                    self.discover.songs.clear();
+                                    self.discover.albums.clear();
+                                    self.discover.artists.clear();
+                                }
                             }
                         }
                     }
@@ -6448,16 +9134,24 @@ impl App {
                         self.discover.suggestions_loaded_at = Some(Instant::now());
                         match result {
                             Ok((artists, albums, partial)) => {
-                                self.discover.suggested_artists = artists;
-                                self.discover.suggested_albums = albums;
+                                self.discover.suggested_artists = artists.clone();
+                                self.discover.suggested_albums = albums.clone();
                                 self.discover.suggestions_partial = partial;
                                 self.discover.suggestions_error = None;
+                                let cache = self.store.discover_cache.get_or_insert_with(Default::default);
+                                cache.suggested_artists = artists;
+                                cache.suggested_albums = albums;
+                                cache.partial = partial;
+                                cache.saved_at = now_unix();
+                                self.store.save();
                             }
                             Err(e) => {
-                                self.discover.suggested_artists.clear();
-                                self.discover.suggested_albums.clear();
+                                // Keep the cached suggestions on screen; the next refresh can retry.
                                 self.discover.suggestions_error = Some(e);
                             }
+                        }
+                        if self.discover.suggestions_for != Some(self.data_version) && !self.artists.is_empty() {
+                            self.ensure_discover_suggestions(ctx);
                         }
                     }
                 }
@@ -6779,16 +9473,23 @@ fn load_remote_album_work(http: &Http, session: Option<&Session>, key: &str) -> 
         url: link.url.clone(),
         release_type: "Album".into(),
     };
+    let mut tracks = link.tracks;
+    // Every song on an album page must use that album's cover art.
+    if !link.cover_url.trim().is_empty() {
+        for track in &mut tracks {
+            track.cover_url = link.cover_url.clone();
+        }
+    }
     let detail = RemoteAlbumDetail {
         album,
         artist_id: String::new(),
         release_date: String::new(),
         label: String::new(),
         genres: Vec::new(),
-        duration: link.tracks.iter().map(|t| t.duration_seconds.max(0) as u32).sum(),
-        track_count: link.tracks.len() as u32,
+        duration: tracks.iter().map(|t| t.duration_seconds.max(0) as u32).sum(),
+        track_count: tracks.len() as u32,
     };
-    Ok(RemoteAlbumPage { detail, tracks: link.tracks, more_by: Vec::new() })
+    Ok(RemoteAlbumPage { detail, tracks, more_by: Vec::new() })
 }
 
 fn remote_to_track(song: &RemoteSong) -> Track {
@@ -6949,6 +9650,7 @@ fn download_local_track_on_demand(
     track: &Track,
     explicit: Option<String>,
     queries: &[String],
+    preferred_cover: Option<Vec<u8>>,
 ) -> Result<LocalTrack, String> {
     let video = if let Some(v) = explicit.filter(|v| StreamVideo::is_video_id(v)) {
         v
@@ -6967,30 +9669,61 @@ fn download_local_track_on_demand(
         }
         found.ok_or_else(|| format!("Could not find {} on YouTube.", track.display_title()))?
     };
+    let mut track = track.clone();
+    // Fill thin YouTube details, and get the album cover, from Deezer when it has this song.
+    if let Some(info) = crate::network::direct::deezer_track_info(
+        &track.display_artist(),
+        &track.display_title(),
+        track.duration,
+    ) {
+        let cover = track.cover_url.trim().to_string();
+        let youtube_cover = cover.contains("i.ytimg.com") || cover.contains("img.youtube.com");
+        if track.album.trim().is_empty() && !info.album.trim().is_empty() {
+            track.album = info.album.clone();
+        }
+        if track.artist.trim().is_empty() && !info.artists.is_empty() {
+            track.artist = info.artist();
+            track.artists = info.artists.clone();
+        }
+        if (cover.is_empty() || youtube_cover) && !info.cover_url.trim().is_empty() {
+            track.cover_url = info.cover_url.clone();
+        }
+        if track.duration <= 0.0 && info.duration_seconds > 0 {
+            track.duration = info.duration_seconds as f64;
+        }
+    }
     let base = crate::local::file_base(&track.display_artist(), &track.display_title());
     let dir = crate::local::organized_dir(folder, &track.display_artist(), &track.album_artist, &track.album);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the artist folder: {e}"))?;
-    let path = crate::player::remote::download_audio_to(&video, &dir, &base)?;
-    let mut cover_urls: Vec<String> = Vec::new();
-    if !track.cover_url.trim().is_empty() {
-        cover_urls.push(track.cover_url.trim().to_string());
-    }
-    for name in ["maxresdefault", "sddefault", "hqdefault"] {
-        let url = format!("https://i.ytimg.com/vi/{video}/{name}.jpg");
-        if !cover_urls.contains(&url) {
-            cover_urls.push(url);
+    let mut cover: Option<Vec<u8>> = preferred_cover.filter(|bytes| image::load_from_memory(bytes).is_ok());
+    if cover.is_none() {
+        let mut cover_urls: Vec<String> = Vec::new();
+        if !track.cover_url.trim().is_empty() {
+            cover_urls.push(track.cover_url.trim().to_string());
         }
-    }
-    for url in cover_urls {
-        if let Ok(bytes) = http.get_bytes(&url, None) {
-            if image::load_from_memory(&bytes).is_ok() {
-                crate::local::save_cover_sidecar(&path, &bytes);
-                break;
+        for name in ["maxresdefault", "sddefault", "hqdefault"] {
+            let url = format!("https://i.ytimg.com/vi/{video}/{name}.jpg");
+            if !cover_urls.contains(&url) {
+                cover_urls.push(url);
+            }
+        }
+        for url in cover_urls {
+            if let Ok(bytes) = http.get_bytes(&url, None) {
+                if image::load_from_memory(&bytes).is_ok() {
+                    cover = Some(bytes);
+                    break;
+                }
             }
         }
     }
-    let path = crate::local::write_track_metadata(&path, track).unwrap_or(path);
-    Ok(crate::local::local_row_from_track(&path, track, &track.id))
+    // Use the album or library cover inside the file too, not the video thumbnail.
+    let path = crate::player::remote::download_audio_to(&video, &dir, &base, cover.is_none())?;
+    let path = crate::local::write_track_metadata(&path, &track).unwrap_or(path);
+    if let Some(bytes) = cover.as_deref() {
+        crate::local::save_cover_sidecar(&path, bytes);
+        crate::local::embed_cover_bytes(&path, bytes);
+    }
+    Ok(crate::local::local_row_from_track(&path, &track, &track.id))
 }
 
 /// Builds a server download row for a YouTube-only playlist track. The
@@ -7039,6 +9772,32 @@ fn cache_file(name: &str) -> Option<PathBuf> {
     cache_dir().map(|d| d.join(name))
 }
 
+fn page_cache_path(kind: &str, key: &str) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    kind.hash(&mut hasher);
+    key.hash(&mut hasher);
+    Some(cache_dir()?.join("pages").join(format!("{kind}_{:016x}.json", hasher.finish())))
+}
+
+/// Reads a saved dynamic page, so it can show offline or before the network answers.
+pub(crate) fn read_page_cache<T: serde::de::DeserializeOwned>(kind: &str, key: &str) -> Option<T> {
+    let path = page_cache_path(kind, key)?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Saves a dynamic page for the next visit and for offline use.
+pub(crate) fn write_page_cache<T: serde::Serialize>(kind: &str, key: &str, value: &T) {
+    let Some(path) = page_cache_path(kind, key) else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string(value) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
 /// Read a JSON field as a trimmed string.
 pub fn value_text(value: &Value, key: &str) -> String {
     value.get(key).and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
@@ -7050,6 +9809,20 @@ pub fn value_int(value: &Value, key: &str) -> i64 {
         .get(key)
         .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)).or_else(|| v.as_str().and_then(|s| s.parse().ok())))
         .unwrap_or(0)
+}
+
+impl App {
+    /// Reads cached library or album cover art, if it is already stored.
+    fn cached_track_cover_bytes(&self, track: &Track) -> Option<Vec<u8>> {
+        let key = self.cover_key_for_track(track)?;
+        if key.starts_with("url:") {
+            return None;
+        }
+        let base_url = self.session.as_ref().map(|s| s.base_url.clone()).unwrap_or_default();
+        let path = cover_cache_path(&key, &base_url)?;
+        let bytes = std::fs::read(path).ok()?;
+        image::load_from_memory(&bytes).is_ok().then_some(bytes)
+    }
 }
 
 fn cover_cache_path(key: &str, base_url: &str) -> Option<PathBuf> {

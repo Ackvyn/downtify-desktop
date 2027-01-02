@@ -62,6 +62,7 @@ fn empty_state(ui: &mut Ui, icon_name: &str, title: &str, body: &str, retry: boo
     egui::Frame::new()
         .fill(t::surface())
         .stroke(Stroke::new(1.0, t::line2()))
+        .shadow(t::shadow_cover())
         .corner_radius(egui::CornerRadius::same(14))
         .inner_margin(egui::Margin::symmetric(24, 28))
         .show(ui, |ui| {
@@ -153,28 +154,40 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     if query.is_empty() {
         page_header(ui, "Search", "Find songs, albums and artists on YouTube Music.");
         ui.add_space(20.0);
-        ui.columns(3, |cols| {
-            tip_card(
-                &mut cols[0],
+        let tips = [
+            (
                 "search",
                 t::accent(),
                 "Search by name",
                 "Type an artist, album or song — results come from YouTube Music.",
-            );
-            tip_card(
-                &mut cols[1],
+            ),
+            (
                 "library_music",
-                egui::Color32::from_rgb(0x1e, 0xd7, 0x60),
+                if t::is_light() { egui::Color32::from_rgb(0x0b, 0x7a, 0x3a) } else { egui::Color32::from_rgb(0x1e, 0xd7, 0x60) },
                 "Paste a Spotify link",
                 "Tracks, albums and whole playlists, with Spotify’s tags and artwork.",
-            );
-            tip_card(
-                &mut cols[2],
+            ),
+            (
                 "smart_display",
-                egui::Color32::from_rgb(0xff, 0x4d, 0x4d),
+                if t::is_light() { egui::Color32::from_rgb(0xb3, 0x26, 0x1e) } else { egui::Color32::from_rgb(0xff, 0x4d, 0x4d) },
                 "Paste a YouTube Music link",
                 "Songs, albums, playlists — or an artist’s page to see every release.",
-            );
+            ),
+        ];
+        let gap = 16.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let w = ((ui.available_width() - gap * 2.0) / 3.0).max(140.0);
+            for (icon_name, accent, title, body) in tips {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 158.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(w);
+                        tip_card(ui, icon_name, accent, title, body);
+                    },
+                );
+            }
         });
         let recent = app.store.recent_searches.clone();
         if !recent.is_empty() {
@@ -285,9 +298,6 @@ fn schedule_server_search(app: &mut App, ui: &Ui, query: &str, is_link: bool) {
     if app.search.server_pending {
         return;
     }
-    let Some(session) = app.session.clone() else {
-        return;
-    };
     if !is_link {
         app.record_search(query);
     }
@@ -299,7 +309,9 @@ fn schedule_server_search(app: &mut App, ui: &Ui, query: &str, is_link: bool) {
     app.search.link_result = None;
     app.search.is_link = is_link;
     let http = app.http.clone();
-    let api = crate::network::Api::new(http, session.base_url.clone(), Some(session.token.clone())).with_web_cookie(&session.web_cookie);
+    let api = app.session.clone().map(|session| {
+        crate::network::Api::new(http, session.base_url.clone(), Some(session.token.clone())).with_web_cookie(&session.web_cookie)
+    });
     let tx = app.tx.clone();
     let ctx = ui.ctx().clone();
     let q = query.to_string();
@@ -308,18 +320,49 @@ fn schedule_server_search(app: &mut App, ui: &Ui, query: &str, is_link: bool) {
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let label = q.clone();
+        let cache_key = q.trim().to_lowercase();
         if is_link {
-            let direct_link = if offline { Err("The server is offline. Open links after it comes back.".to_string()) } else { api.resolve(&q).map_err(|e| e.message()) };
-            let _ = tx.send(crate::app::Msg::LinkResolved { url: q, generation, result: direct_link });
+            let cached_link = crate::app::read_page_cache::<crate::model::ResolvedLink>("link", &cache_key);
+            if let Some(link) = cached_link.clone() {
+                let _ = tx.send(crate::app::Msg::LinkResolved { url: q.clone(), generation, result: Ok(link) });
+                ctx.request_repaint();
+            }
+            let fetched = if offline {
+                Err("The server is offline. Open links after it comes back.".to_string())
+            } else if let Some(api) = api.as_ref() {
+                api.resolve(&q).map_err(|e| e.message())
+            } else {
+                Err("Connect to the server to open links.".to_string())
+            };
+            let result = match fetched {
+                Ok(link) => {
+                    crate::app::write_page_cache("link", &cache_key, &link);
+                    Ok(link)
+                }
+                Err(e) => match cached_link {
+                    Some(link) => Ok(link),
+                    None => Err(e),
+                },
+            };
+            let _ = tx.send(crate::app::Msg::LinkResolved { url: q, generation, result });
         } else {
+            let cached_catalog = crate::app::read_page_cache::<ServerCatalog>("search", &cache_key);
+            if let Some(cat) = cached_catalog.clone() {
+                let _ = tx.send(crate::app::Msg::ServerSearchPartial {
+                    query: q.clone(),
+                    generation,
+                    result: cat,
+                });
+                ctx.request_repaint();
+            }
             let direct_fallback = move |query: &str| -> Result<(Vec<crate::model::RemoteSong>, Vec<crate::model::RemoteAlbum>), String> {
                 crate::network::direct::search_direct(query, want_albums)
             };
-            let (songs, albums, artists) = if offline {
-                let (songs, albums) = direct_fallback(&q).unwrap_or_default();
+            let fetched = if offline || api.is_none() {
                 let artists = crate::network::direct::deezer_search_artists(&q, 8).unwrap_or_default();
-                (Ok(songs), albums, artists)
+                direct_fallback(&q).map(|(songs, albums)| ServerCatalog { songs, albums, artists })
             } else {
+                let api = api.as_ref().unwrap();
                 // Run the song and album searches at the same time.
                 let albums_api = crate::network::Api::new(
                     api.http.clone(),
@@ -340,24 +383,46 @@ fn schedule_server_search(app: &mut App, ui: &Ui, query: &str, is_link: bool) {
                         crate::network::direct::deezer_search_artists(&q_artists, 8).unwrap_or_default()
                     });
                     let songs = api.search_songs(&q);
+                    // Show the songs as soon as they arrive; albums and artists
+                    // follow in the final result.
+                    if let Ok(ref songs) = songs {
+                        let partial = ServerCatalog {
+                            songs: songs.clone(),
+                            albums: cached_catalog.as_ref().map(|c| c.albums.clone()).unwrap_or_default(),
+                            artists: cached_catalog.as_ref().map(|c| c.artists.clone()).unwrap_or_default(),
+                        };
+                        let _ = tx.send(crate::app::Msg::ServerSearchPartial {
+                            query: q.clone(),
+                            generation,
+                            result: partial,
+                        });
+                        ctx.request_repaint();
+                    }
                     let albums = albums.join().unwrap_or_default();
                     let artists = artists.join().unwrap_or_default();
                     (songs, albums, artists)
                 });
                 match songs_and_albums {
-                    (Ok(songs), albums, artists) => (Ok(songs), albums, artists),
-                    (Err(_), albums, artists) => match direct_fallback(&q) {
+                    (Ok(songs), albums, artists) => Ok(ServerCatalog { songs, albums, artists }),
+                    (Err(e), albums, artists) => match direct_fallback(&q) {
                         Ok((songs, direct_albums)) => {
                             let albums = if albums.is_empty() { direct_albums } else { albums };
-                            (Ok(songs), albums, artists)
+                            Ok(ServerCatalog { songs, albums, artists })
                         }
-                        Err(e) => (Err(e), albums, artists),
+                        Err(_) => Err(e.message()),
                     },
                 }
             };
-            let result = songs
-                .map(|songs| std::sync::Arc::new(ServerCatalog { songs, albums, artists }))
-                .map_err(|e| e);
+            let result = match fetched {
+                Ok(cat) => {
+                    crate::app::write_page_cache("search", &cache_key, &cat);
+                    Ok(std::sync::Arc::new(cat))
+                }
+                Err(e) => match cached_catalog {
+                    Some(cat) => Ok(std::sync::Arc::new(cat)),
+                    None => Err(e),
+                },
+            };
             let _ = tx.send(crate::app::Msg::ServerSearch { query: q, generation, result });
         }
         if crate::perf_enabled() {
@@ -435,30 +500,53 @@ fn render_catalog(app: &mut App, ui: &mut Ui, cat: &ServerCatalog, filter: Searc
     shown
 }
 
+fn searching_more(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(16.0).color(crate::theme::web::accent()));
+        ui.label(
+            RichText::new("Searching online…")
+                .size(13.0)
+                .color(t::muted()),
+        );
+    });
+}
+
 fn search_results(app: &mut App, ui: &mut Ui, query: &str) {
-    if app.search.server_query != query
-        || (app.search.server_pending
-            && app.search.server_result.is_none()
-            && app.search.link_result.is_none())
-    {
-        skeleton_rows(ui);
+    let filter = app.search.filter;
+    // Local songs are ready at once; never wait for the network to show them.
+    let has_local = local_results(app, ui, query, filter);
+    if has_local {
+        ui.add_space(18.0);
+    }
+    if app.search.server_query != query {
+        if query.chars().count() >= 2 {
+            if has_local {
+                searching_more(ui);
+            } else {
+                skeleton_rows(ui);
+            }
+        }
         return;
     }
-    let filter = app.search.filter;
+    let pending = app.search.server_pending;
     match app.search.server_result.clone() {
         Some(Ok(cat)) => {
             let shown = render_catalog(app, ui, &cat, filter);
-            if !shown {
-                let local = local_results(app, ui, query, filter);
-                if !local && !app.search.server_pending {
-                    let _ = empty_state(
-                        ui,
-                        "search",
-                        "Nothing found",
-                        "Try other words — an artist and a song title usually works best.",
-                        false,
-                    );
+            if pending {
+                if has_local || shown {
+                    ui.add_space(6.0);
+                    searching_more(ui);
+                } else {
+                    skeleton_rows(ui);
                 }
+            } else if !shown && !has_local {
+                let _ = empty_state(
+                    ui,
+                    "search",
+                    "Nothing found",
+                    "Try other words — an artist and a song title usually works best.",
+                    false,
+                );
             }
         }
         Some(Err(e)) => {
@@ -466,10 +554,14 @@ fn search_results(app: &mut App, ui: &mut Ui, query: &str) {
             if retry {
                 retry_search(app, ui.ctx());
             }
-            ui.add_space(14.0);
-            let _ = local_results(app, ui, query, filter);
         }
-        None => skeleton_rows(ui),
+        None => {
+            if pending && has_local {
+                searching_more(ui);
+            } else {
+                skeleton_rows(ui);
+            }
+        }
     }
 }
 
@@ -706,7 +798,7 @@ fn remote_menu_ui(ui: &mut Ui, song: &RemoteSong, action: &mut Option<RemoteActi
         *action = Some(RemoteAction::Download);
         ui.close();
     }
-    if item(ui, "Download to this computer", "save_alt") {
+    if item(ui, "Download locally", "save_alt") {
         *action = Some(RemoteAction::DownloadLocal);
         ui.close();
     }
@@ -729,15 +821,75 @@ fn remote_menu_ui(ui: &mut Ui, song: &RemoteSong, action: &mut Option<RemoteActi
 /// a cover with a play/pause/loading overlay on hover or while current, click
 /// to play, a download or check control, and a three-dot menu (also on right-click).
 pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong], show_cover: bool) {
+    remote_song_list_with_source(app, ui, songs, show_cover, None);
+}
+
+pub(crate) fn remote_song_list_with_source(
+    app: &mut App,
+    ui: &mut Ui,
+    songs: &[RemoteSong],
+    show_cover: bool,
+    suggestion_source: Option<&str>,
+) {
     use crate::theme::web as theme;
+    app.ensure_library_lookup(ui.ctx(), songs);
     for (i, song) in songs.iter().enumerate() {
-        let key = if song.cover_url.trim().is_empty() { None } else { Some(format!("url:{}", song.cover_url)) };
+        let library_track = app.library_match_for_song(song);
+        let in_library = library_track.is_some() || app.in_library_song(song);
+        let is_local = library_track
+            .as_ref()
+            .map(|t| app.has_local(t))
+            .unwrap_or(false)
+            || {
+                let probe = library_track.clone().unwrap_or_else(|| Track {
+                    id: format!("remote:{}", song.id),
+                    title: song.title.clone(),
+                    artist: song.artist(),
+                    artists: song.artists.clone(),
+                    album: song.album.clone(),
+                    duration: song.duration_seconds as f64,
+                    ..Default::default()
+                });
+                crate::local::find_local_for_track(&app.local_tracks, &probe).is_some()
+            };
+        let key = match &library_track {
+            Some(t) if !t.id.is_empty() => app.cover_key_for_track(t).or_else(|| {
+                if song.cover_url.trim().is_empty() {
+                    None
+                } else {
+                    Some(format!("url:{}", song.cover_url))
+                }
+            }),
+            _ if song.cover_url.trim().is_empty() => None,
+            _ => Some(format!("url:{}", song.cover_url)),
+        };
         let current = app
             .player
             .current()
-            .map(|it| it.track.id == format!("remote:{}", song.id))
+            .map(|it| {
+                it.track.id == format!("remote:{}", song.id)
+                    || library_track.as_ref().map(|t| t.id == it.track.id).unwrap_or(false)
+            })
             .unwrap_or(false);
-        let in_library = app.in_library_song(song);
+        let display_title = library_track
+            .as_ref()
+            .map(|t| t.display_title())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| song.title.clone());
+        let display_artist = library_track
+            .as_ref()
+            .map(|t| t.display_artist())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| song.artist());
+        let display_album = library_track
+            .as_ref()
+            .map(|t| t.album.clone())
+            .unwrap_or_else(|| song.album.clone());
+        let display_duration = library_track
+            .as_ref()
+            .map(|t| t.duration)
+            .filter(|d| *d > 0.0)
+            .unwrap_or(song.duration_seconds as f64);
         let playing = current && app.player.playing;
         let loading = current && app.player.playing && app.player.buffering;
         let mut action: Option<RemoteAction> = None;
@@ -747,10 +899,14 @@ pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong],
             egui::Frame::new()
                 .fill(egui::Color32::TRANSPARENT)
                 .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(10, 0))
+                .inner_margin(egui::Margin::symmetric(14, 0))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    let row_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 56.0));
+                    let content_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 56.0));
+                    let row_rect = egui::Rect::from_min_size(
+                        egui::pos2(content_rect.left() - 14.0, content_rect.top()),
+                        egui::vec2(content_rect.width() + 28.0, 56.0),
+                    );
                     let row_resp = ui.interact(row_rect, ui.id().with("row"), egui::Sense::click());
                     if current {
                         ui.ctx().request_repaint();
@@ -766,17 +922,14 @@ pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong],
                     }
                     row_resp.context_menu(|ui| remote_menu_ui(ui, song, &mut action));
                     ui.scope_builder(
-                        egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
-                            row_rect.min,
-                            egui::vec2(row_rect.width(), 56.0),
-                        )),
+                        egui::UiBuilder::new().max_rect(content_rect),
                         |ui| {
-                            ui.set_width(row_rect.width());
+                            ui.set_width(content_rect.width());
                             ui.horizontal_centered(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
+                                ui.spacing_mut().item_spacing.x = 12.0;
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(20.0, 56.0),
-                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    egui::vec2(28.0, 56.0),
+                                    egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                                     |ui| {
                                         ui.label(
                                             RichText::new((i + 1).to_string())
@@ -836,7 +989,7 @@ pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong],
                                         cover_clicked = true;
                                     }
                                 }
-                                let right_w = 132.0;
+                                let right_w = 184.0;
                                 let text_w = (ui.available_width() - right_w).max(60.0);
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(text_w, 56.0),
@@ -848,25 +1001,71 @@ pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong],
                                         let title_color = if current { theme::accent() } else { theme::text() };
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(&song.title).size(14.0).strong().color(title_color),
+                                                RichText::new(&display_title).size(14.0).strong().color(title_color),
                                             )
                                             .truncate()
                                             .selectable(false),
                                         );
-                                        let subtitle = if !song.album.trim().is_empty() {
-                                            format!("{} · {}", song.artist(), song.album)
+                                        let subtitle = if !display_album.trim().is_empty() {
+                                            format!("{} · {}", display_artist, display_album)
+                                        } else if library_track.is_some() {
+                                            display_artist.clone()
                                         } else {
-                                            format!("{} · {}", song.artist(), song.source.label())
+                                            format!("{} · {}", display_artist, song.source.label())
                                         };
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(subtitle)
-                                                    .size(12.0)
-                                                    .color(theme::muted()),
-                                            )
-                                            .truncate()
-                                            .selectable(false),
-                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let badge_galley = is_local.then(|| {
+                                                ui.painter().layout_no_wrap(
+                                                    "Local".to_string(),
+                                                    crate::theme::semibold(10.5),
+                                                    theme::text2(),
+                                                )
+                                            });
+                                            let badge_w = badge_galley
+                                                .as_ref()
+                                                .map(|g| g.size().x + 12.0)
+                                                .unwrap_or(0.0);
+                                            let sub_w = (text_w
+                                                - if is_local { badge_w + 6.0 } else { 0.0 })
+                                                .max(10.0);
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(sub_w, 17.0),
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.set_width(sub_w);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(subtitle)
+                                                                .size(12.0)
+                                                                .color(theme::muted()),
+                                                        )
+                                                        .truncate()
+                                                        .selectable(false),
+                                                    );
+                                                },
+                                            );
+                                            if let Some(g) = badge_galley {
+                                                let (rect, resp) = ui.allocate_exact_size(
+                                                    egui::vec2(badge_w, 17.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                ui.painter().rect_filled(
+                                                    rect,
+                                                    egui::CornerRadius::same(6),
+                                                    theme::surface2(),
+                                                );
+                                                ui.painter().galley(
+                                                    egui::pos2(
+                                                        rect.center().x - g.size().x / 2.0,
+                                                        rect.center().y - g.size().y / 2.0,
+                                                    ),
+                                                    g,
+                                                    theme::text2(),
+                                                );
+                                                let _ = resp.on_hover_text("Available locally");
+                                            }
+                                        });
                                     },
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -876,9 +1075,42 @@ pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong],
                                             MaterialIconButton::standard("more_vert")
                                                 .label("More actions")
                                                 .icon_color(theme::muted()),
-                                        )
-                                        .on_hover_text("More actions");
+                                        );
                                     egui::Popup::menu(&more_resp).show(|ui| remote_menu_ui(ui, song, &mut action));
+                                    // Remote rows have no heart button. Put Find similar in that
+                                    // column so the time lines up with library rows.
+                                    if !song.artist().trim().is_empty() && !song.title.trim().is_empty() {
+                                        let sim_resp = ui
+                                            .add(
+                                                MaterialIconButton::standard("auto_awesome")
+                                                    .label("Find similar")
+                                                    .icon_color(theme::muted()),
+                                            );
+                                        if sim_resp.clicked() {
+                                            action = Some(RemoteAction::Similar);
+                                        }
+                                    }
+                                    ui.add_space(4.0);
+                                    // Fixed width keeps the download/check column in
+                                    // the same place for short and long durations.
+                                    let (dur_rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(42.0, 40.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let mut dur_ui = ui.new_child(
+                                        egui::UiBuilder::new()
+                                            .max_rect(dur_rect)
+                                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                                    );
+                                    dur_ui.add(
+                                        egui::Label::new(
+                                            RichText::new(format_duration(display_duration))
+                                                .size(12.0)
+                                                .color(theme::muted()),
+                                        )
+                                        .selectable(false),
+                                    );
+                                    ui.add_space(2.0);
                                     if in_library {
                                         let (rect, resp) = ui.allocate_exact_size(
                                             egui::vec2(40.0, 40.0),
@@ -896,18 +1128,11 @@ pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong],
                                                 MaterialIconButton::standard("download")
                                                     .label("Download")
                                                     .icon_color(theme::muted()),
-                                            )
-                                            .on_hover_text("Download");
+                                            );
                                         if dl.clicked() {
                                             action = Some(RemoteAction::Download);
                                         }
                                     }
-                                    ui.add_space(4.0);
-                                    ui.label(
-                                        RichText::new(format_duration(song.duration_seconds as f64))
-                                            .size(12.0)
-                                            .color(theme::muted()),
-                                    );
                                 });
                             });
                         },
@@ -925,7 +1150,10 @@ pub(crate) fn remote_song_list(app: &mut App, ui: &mut Ui, songs: &[RemoteSong],
         }
         let ctx = ui.ctx().clone();
         match action {
-            Some(RemoteAction::Play) => app.play_remote(&ctx, songs.to_vec(), i),
+            Some(RemoteAction::Play) => match suggestion_source {
+                Some(name) => app.play_remote_suggestions(&ctx, songs.to_vec(), i, name),
+                None => app.play_remote(&ctx, songs.to_vec(), i),
+            },
             Some(RemoteAction::Queue) => app.enqueue_remote(std::slice::from_ref(song)),
             Some(RemoteAction::Download) => {
                 if app.server_offline {

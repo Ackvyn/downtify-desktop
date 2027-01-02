@@ -1,8 +1,10 @@
-//! GitHub Releases update check and AppImage self-update.
+//! GitHub Releases update check and in-app updates for Linux AppImage and Windows zip.
 //!
-//! The app checks `Ackvyn/downtify-desktop` releases. The Linux AppImage build
-//! can download the newest AppImage, verify its `.sha256` checksum and replace
-//! the running AppImage file. The new version starts on the next launch.
+//! The app checks `Ackvyn/downtify-desktop` releases. On Linux, the running AppImage
+//! downloads the newest AppImage, verifies its `.sha256` checksum and replaces itself.
+//! On Windows, the app downloads the release zip, verifies its checksum and stages it;
+//! on restart a small copy of the app (`--apply-update`) waits for this process to exit,
+//! expands the zip over the install folder, removes old files and starts the new exe.
 //! A clean HTTP client is used here so server tokens never go to GitHub.
 
 use serde_json::Value;
@@ -45,12 +47,50 @@ impl ReleaseInfo {
             .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
     }
 
+    pub fn windows_asset(&self) -> Option<&ReleaseAsset> {
+        self.assets.iter().find(|a| {
+            let lower = a.name.to_ascii_lowercase();
+            lower.ends_with(".zip") && lower.contains("windows")
+        })
+    }
+
+    /// The asset for the platform this build runs on.
+    pub fn platform_asset(&self) -> Option<&ReleaseAsset> {
+        if cfg!(windows) {
+            self.windows_asset()
+        } else {
+            self.appimage_asset()
+        }
+    }
+
     pub fn checksum_asset(&self, asset: &ReleaseAsset) -> Option<&ReleaseAsset> {
-        let wanted = format!("{}.sha256", asset.name);
+        let wanted = format!("{}.sha256", asset.name).to_ascii_lowercase();
         self.assets
             .iter()
-            .find(|a| a.name == wanted)
-            .or_else(|| self.assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".appimage.sha256")))
+            .find(|a| a.name.to_ascii_lowercase() == wanted)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PreIdent {
+    Num(u64),
+    Text(String),
+}
+
+impl Ord for PreIdent {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (PreIdent::Num(a), PreIdent::Num(b)) => a.cmp(b),
+            (PreIdent::Num(_), PreIdent::Text(_)) => std::cmp::Ordering::Less,
+            (PreIdent::Text(_), PreIdent::Num(_)) => std::cmp::Ordering::Greater,
+            (PreIdent::Text(a), PreIdent::Text(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreIdent {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -59,7 +99,7 @@ pub struct ParsedVersion {
     major: u64,
     minor: u64,
     patch: u64,
-    is_pre: bool,
+    pre: Vec<PreIdent>,
 }
 
 impl Ord for ParsedVersion {
@@ -68,10 +108,11 @@ impl Ord for ParsedVersion {
             .cmp(&other.major)
             .then(self.minor.cmp(&other.minor))
             .then(self.patch.cmp(&other.patch))
-            .then_with(|| match (self.is_pre, other.is_pre) {
-                (true, false) => std::cmp::Ordering::Less,
-                (false, true) => std::cmp::Ordering::Greater,
-                _ => std::cmp::Ordering::Equal,
+            .then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
+                (true, false) => std::cmp::Ordering::Greater,
+                (false, true) => std::cmp::Ordering::Less,
+                (true, true) => std::cmp::Ordering::Equal,
+                (false, false) => self.pre.cmp(&other.pre),
             })
     }
 }
@@ -87,16 +128,29 @@ pub fn parse_version(raw: &str) -> Option<ParsedVersion> {
     if trimmed.is_empty() {
         return None;
     }
-    let core = trimmed.split(['-', '+']).next().unwrap_or("");
+    // Build metadata after `+` does not change the version order.
+    let without_build = trimmed.split('+').next().unwrap_or("");
+    let (core, pre_text) = match without_build.split_once('-') {
+        Some((core, pre)) => (core, pre),
+        None => (without_build, ""),
+    };
     let mut parts = core.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next().unwrap_or("0").parse().unwrap_or(0);
     let patch = parts.next().unwrap_or("0").parse().unwrap_or(0);
+    let pre = pre_text
+        .split('.')
+        .filter(|s| !s.is_empty())
+        .map(|s| match s.parse::<u64>() {
+            Ok(n) => PreIdent::Num(n),
+            Err(_) => PreIdent::Text(s.to_ascii_lowercase()),
+        })
+        .collect();
     Some(ParsedVersion {
         major,
         minor,
         patch,
-        is_pre: trimmed.contains('-'),
+        pre,
     })
 }
 
@@ -230,12 +284,13 @@ pub fn parse_release(value: &Value) -> Option<ReleaseInfo> {
     })
 }
 
-/// Returns the newest published release that has a newer version and an AppImage asset.
+/// Returns the newest published release that has a newer version and an asset
+/// for the platform this build runs on.
 pub fn fetch_available_release(current_version: &str) -> Result<Option<ReleaseInfo>, String> {
     let releases = fetch_releases()?;
     Ok(releases
         .into_iter()
-        .find(|r| r.appimage_asset().is_some() && is_newer(&r.tag_name, current_version)))
+        .find(|r| r.platform_asset().is_some() && is_newer(&r.tag_name, current_version)))
 }
 
 fn parse_checksum(text: &str) -> Option<String> {
@@ -271,26 +326,23 @@ fn fetch_checksum(agent: &Agent, release: &ReleaseInfo, asset: &ReleaseAsset) ->
     Ok(Some(parsed))
 }
 
-/// Downloads the newest AppImage and replaces `target`. Progress is -1.0 when
-/// the total size is unknown, otherwise 0.0..=1.0.
-pub fn download_and_install_appimage(
+/// Downloads one release asset to `dest`, checks its `.sha256` when the release
+/// has one, and replaces `dest` only after the checksum passes.
+fn download_asset_to(
     release: &ReleaseInfo,
-    target: &Path,
+    asset: &ReleaseAsset,
+    dest: &Path,
     mut progress: impl FnMut(f32),
 ) -> Result<(), String> {
-    let asset = release
-        .appimage_asset()
-        .ok_or_else(|| format!("No AppImage is attached to {}.", release.tag_name))?;
-    let parent = target
+    let parent = dest
         .parent()
-        .ok_or_else(|| "Could not find the AppImage folder.".to_string())?;
-    if !parent.is_dir() {
-        return Err("The AppImage folder does not exist.".into());
-    }
-    let file_name = target
+        .ok_or_else(|| "Could not find the update folder.".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| format!("Could not create the update folder: {e}"))?;
+    let file_name = dest
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "downtify-desktop.AppImage".into());
+        .unwrap_or_else(|| "downtify-update.download".into());
     let temp = parent.join(format!(".{file_name}.download"));
     let _ = std::fs::remove_file(&temp);
 
@@ -319,7 +371,7 @@ pub fn download_and_install_appimage(
         };
 
         let mut file = std::fs::File::create(&temp)
-            .map_err(|e| format!("Could not write to the AppImage folder: {e}"))?;
+            .map_err(|e| format!("Could not write to the update folder: {e}"))?;
         let mut reader = resp.body_mut().as_reader();
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; 64 * 1024];
@@ -368,8 +420,8 @@ pub fn download_and_install_appimage(
                 .map_err(|e| format!("Could not make the update executable: {e}"))?;
         }
 
-        std::fs::rename(&temp, target)
-            .map_err(|e| format!("Could not replace the AppImage: {e}"))?;
+        std::fs::rename(&temp, dest)
+            .map_err(|e| format!("Could not finish the update file: {e}"))?;
         progress(1.0);
         Ok(())
     })();
@@ -378,6 +430,124 @@ pub fn download_and_install_appimage(
         let _ = std::fs::remove_file(&temp);
     }
     result
+}
+
+/// Downloads the newest AppImage and replaces `target`. Progress is -1.0 when
+/// the total size is unknown, otherwise 0.0..=1.0.
+pub fn download_and_install_appimage(
+    release: &ReleaseInfo,
+    target: &Path,
+    progress: impl FnMut(f32),
+) -> Result<(), String> {
+    let asset = release
+        .appimage_asset()
+        .ok_or_else(|| format!("No AppImage is attached to {}.", release.tag_name))?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| "Could not find the AppImage folder.".to_string())?;
+    if !parent.is_dir() {
+        return Err("The AppImage folder does not exist.".into());
+    }
+    download_asset_to(release, asset, target, progress)
+}
+
+/// Where a downloaded Windows update zip waits until the app restarts.
+pub fn windows_pending_zip() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "Downtify")
+        .map(|d| d.cache_dir().join("update").join("pending.zip"))
+}
+
+/// Downloads the Windows release zip and checks its checksum. The files are
+/// applied on restart by [`restart_after_update`].
+pub fn download_and_install_windows(
+    release: &ReleaseInfo,
+    progress: impl FnMut(f32),
+) -> Result<(), String> {
+    let asset = release
+        .windows_asset()
+        .ok_or_else(|| format!("No Windows zip is attached to {}.", release.tag_name))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Could not find the running app: {e}"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "Could not find the app folder.".to_string())?;
+    let probe = dir.join(".downtify-write-test");
+    std::fs::write(&probe, b"test").map_err(|_| {
+        "The Downtify folder is not writable. Move the app to a folder you own, or open the release page."
+            .to_string()
+    })?;
+    let _ = std::fs::remove_file(&probe);
+    let dest = windows_pending_zip()
+        .ok_or_else(|| "Could not find the update folder.".to_string())?;
+    let marker = dest.with_file_name("pending.version");
+    let _ = std::fs::remove_file(&marker);
+    download_asset_to(release, asset, &dest, progress)?;
+    std::fs::write(&marker, &release.version)
+        .map_err(|e| format!("Could not save the update state: {e}"))?;
+    Ok(())
+}
+
+/// Returns the staged Windows update, when one is waiting for a restart.
+pub fn pending_update_release() -> Option<ReleaseInfo> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let zip = windows_pending_zip()?;
+    if !zip.is_file() {
+        return None;
+    }
+    let version = std::fs::read_to_string(zip.with_file_name("pending.version"))
+        .ok()?
+        .trim()
+        .to_string();
+    if version.is_empty() {
+        return None;
+    }
+    Some(ReleaseInfo {
+        tag_name: format!("v{version}"),
+        version,
+        name: String::new(),
+        notes: String::new(),
+        html_url: String::new(),
+        published_at: String::new(),
+        prerelease: false,
+        assets: Vec::new(),
+    })
+}
+
+/// True when this build can install updates from inside the app.
+pub fn can_auto_update() -> bool {
+    if cfg!(windows) {
+        true
+    } else {
+        running_appimage().is_some()
+    }
+}
+
+/// Explains how the update is installed on this build.
+pub fn auto_update_note() -> &'static str {
+    if cfg!(windows) {
+        "Downtify downloads the new zip, checks its checksum, and swaps the app files when you restart."
+    } else if running_appimage().is_some() {
+        "The AppImage downloads, checks its checksum, and replaces itself. Restart after it finishes."
+    } else {
+        "Automatic install works in the Windows build and the Linux AppImage build. Use the release page for other builds."
+    }
+}
+
+/// Downloads and prepares the update for this build. Windows keeps the zip for
+/// the helper on restart; Linux replaces the running AppImage directly.
+pub fn download_and_install(
+    release: &ReleaseInfo,
+    progress: impl FnMut(f32),
+) -> Result<(), String> {
+    if cfg!(windows) {
+        download_and_install_windows(release, progress)
+    } else if let Some(target) = running_appimage() {
+        download_and_install_appimage(release, &target, progress)
+    } else {
+        Err("Automatic install works in the Windows build and the Linux AppImage build. Use the release page instead.".into())
+    }
 }
 
 /// Path of the running AppImage, when the app was started from one.
@@ -398,6 +568,224 @@ pub fn restart_appimage(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Could not start the updated AppImage: {e}"))
 }
 
+#[cfg(windows)]
+fn spawn_hidden(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+/// Starts the update helper after the current app closes. Windows only: the
+/// helper is a copy of this exe that waits for this process, expands the staged
+/// zip over the install folder and starts the new version.
+#[cfg(windows)]
+pub fn windows_restart_for_update() -> Result<(), String> {
+    let zip = windows_pending_zip()
+        .ok_or_else(|| "Could not find the update folder.".to_string())?;
+    if !zip.is_file() {
+        return Err("No update file is ready. Download the update again.".into());
+    }
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("Could not find the running app: {e}"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "Could not find the app folder.".to_string())?;
+    let helper = std::env::temp_dir().join(format!("downtify-updater-{}.exe", std::process::id()));
+    let _ = std::fs::remove_file(&helper);
+    std::fs::copy(&exe, &helper)
+        .map_err(|e| format!("Could not prepare the update helper: {e}"))?;
+    let mut cmd = Command::new(&helper);
+    cmd.arg("--apply-update")
+        .arg(std::process::id().to_string())
+        .arg(&zip)
+        .arg(dir)
+        .arg(&exe)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    spawn_hidden(&mut cmd);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not start the update helper: {e}"))
+}
+
+#[cfg(not(windows))]
+pub fn windows_restart_for_update() -> Result<(), String> {
+    Err("Automatic update install is not available on this build.".into())
+}
+
+/// Restarts the app on the new version. Returns `Ok(true)` when the helper or
+/// AppImage was started and the caller should close this app; `Ok(false)` when
+/// the build has no automatic restart and the user should open it by hand.
+pub fn restart_after_update() -> Result<bool, String> {
+    if cfg!(windows) {
+        windows_restart_for_update().map(|_| true)
+    } else if let Some(path) = running_appimage() {
+        restart_appimage(&path).map(|_| true)
+    } else {
+        Ok(false)
+    }
+}
+
+/// Handles the hidden `--apply-update` helper mode. Returns the process exit
+/// code when this launch is the helper instead of the normal GUI.
+pub fn run_helper_from_args(args: &[String]) -> Option<i32> {
+    if args.get(1).map(|s| s.as_str()) != Some("--apply-update") {
+        return None;
+    }
+    let pid = args.get(2).and_then(|s| s.parse::<u32>().ok());
+    let (Some(pid), Some(zip), Some(dir), Some(exe)) = (
+        pid,
+        args.get(3).map(PathBuf::from),
+        args.get(4).map(PathBuf::from),
+        args.get(5).map(PathBuf::from),
+    ) else {
+        return Some(1);
+    };
+    Some(run_apply_update(pid, &zip, &dir, &exe))
+}
+
+#[cfg(windows)]
+fn wait_for_parent(pid: u32) {
+    // Wait until the old app exits, with a 60 s safety timeout, without
+    // spawning any shell or script that antivirus tools may flag.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+        fn WaitForSingleObject(handle: *mut core::ffi::c_void, ms: u32) -> u32;
+        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+    }
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    unsafe {
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
+        if !handle.is_null() {
+            let _ = WaitForSingleObject(handle, 60_000);
+            CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_parent(_pid: u32) {}
+
+fn extract_zip(zip: &Path, dest: &Path) -> Result<(), String> {
+    let mut cmd = if cfg!(windows) {
+        let tar = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from("tar.exe"));
+        let mut cmd = Command::new(tar);
+        #[cfg(windows)]
+        spawn_hidden(&mut cmd);
+        cmd
+    } else {
+        Command::new("tar")
+    };
+    let status = cmd
+        .arg("-xf")
+        .arg(zip)
+        .arg("-C")
+        .arg(dest)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("Could not start the extractor: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("Could not extract the update zip ({status})."))
+    }
+}
+
+fn copy_dir_overwrite(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("Could not create {}: {e}", dst.display()))?;
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| format!("Could not read {}: {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Could not read the update files: {e}"))?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_overwrite(&path, &target)?;
+        } else {
+            let mut last_err = None;
+            for attempt in 0..20u64 {
+                match std::fs::copy(&path, &target) {
+                    Ok(_) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = Some(e);
+                        std::thread::sleep(Duration::from_millis(250 + attempt * 50));
+                    }
+                }
+            }
+            if let Some(e) = last_err {
+                return Err(format!("Could not replace {}: {e}", target.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The helper body: wait for the app to exit, expand the staged zip over the
+/// install folder, remove the update files and start the new version.
+pub fn run_apply_update(pid: u32, zip: &Path, install_dir: &Path, exe: &Path) -> i32 {
+    wait_for_parent(pid);
+    let stage = std::env::temp_dir().join(format!("downtify-update-stage-{pid}"));
+    let _ = std::fs::remove_dir_all(&stage);
+    let result = (|| {
+        std::fs::create_dir_all(&stage)
+            .map_err(|e| format!("Could not create the staging folder: {e}"))?;
+        extract_zip(zip, &stage)?;
+        copy_dir_overwrite(&stage, install_dir)?;
+        Ok::<(), String>(())
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    if let Err(err) = result {
+        let log = install_dir.join("update-error.log");
+        let _ = std::fs::write(&log, format!("{err}\n"));
+        return 1;
+    }
+    let _ = std::fs::remove_file(zip);
+    let _ = std::fs::remove_file(zip.with_file_name("pending.version"));
+    let mut cmd = Command::new(exe);
+    cmd.current_dir(install_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    spawn_hidden(&mut cmd);
+    if let Err(err) = cmd.spawn() {
+        let log = install_dir.join("update-error.log");
+        let _ = std::fs::write(&log, format!("Could not start the new version: {err}\n"));
+        return 1;
+    }
+    0
+}
+
+/// Removes leftover updater helpers and staging folders from earlier updates.
+pub fn cleanup_update_temp() {
+    let dir = std::env::temp_dir();
+    let current = std::env::current_exe().ok();
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        if name.starts_with("downtify-updater-") {
+            if current.as_deref() != Some(path.as_path()) {
+                let _ = std::fs::remove_file(&path);
+            }
+        } else if name.starts_with("downtify-update-stage-") {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,6 +798,11 @@ mod tests {
         assert!(is_newer("v0.5.1-dev.1", "0.5.0"));
         assert!(!is_newer("v0.5.0-dev.1", "0.5.0"));
         assert!(is_newer("v0.5.1", "0.5.1-dev.1"));
+        assert!(is_newer("v0.5.1-dev.2", "0.5.1-dev.1"));
+        assert!(is_newer("v0.5.1-dev.10", "0.5.1-dev.3"));
+        assert!(!is_newer("v0.5.1-dev.3", "0.5.1-dev.3"));
+        assert!(!is_newer("v0.5.1-dev.2", "0.5.1-dev.3"));
+        assert!(is_newer("v0.5.1-dev.1", "0.5.0"));
         assert!(!is_newer("not-a-version", "0.5.0"));
     }
 
@@ -435,6 +828,29 @@ mod tests {
         let asset = release.appimage_asset().expect("appimage asset");
         assert_eq!(asset.size, 1234);
         assert_eq!(release.checksum_asset(asset).unwrap().name, "downtify-desktop-v0.5.1-dev.1-x86_64.AppImage.sha256");
+    }
+
+    #[test]
+    fn release_json_selects_windows_zip_and_checksum() {
+        let value = json!({
+            "tag_name": "v0.5.1-dev.3",
+            "draft": false,
+            "assets": [
+                {"name": "downtify-desktop-v0.5.1-dev.3-source.zip", "browser_download_url": "https://example.test/source.zip", "size": 100},
+                {"name": "downtify-desktop-v0.5.1-dev.3-x86_64.AppImage", "browser_download_url": "https://example.test/a.AppImage", "size": 1234},
+                {"name": "downtify-desktop-v0.5.1-dev.3-windows-x64.zip", "browser_download_url": "https://example.test/windows.zip", "size": 5678},
+                {"name": "downtify-desktop-v0.5.1-dev.3-windows-x64.zip.sha256", "browser_download_url": "https://example.test/windows.sha256", "size": 90}
+            ]
+        });
+        let release = parse_release(&value).expect("release");
+        let asset = release.windows_asset().expect("windows asset");
+        assert_eq!(asset.name, "downtify-desktop-v0.5.1-dev.3-windows-x64.zip");
+        assert_eq!(asset.size, 5678);
+        assert_eq!(
+            release.checksum_asset(asset).expect("checksum").name,
+            "downtify-desktop-v0.5.1-dev.3-windows-x64.zip.sha256"
+        );
+        assert!(release.appimage_asset().is_some());
     }
 
     #[test]

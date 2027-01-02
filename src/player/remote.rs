@@ -206,7 +206,7 @@ fn prune_cache(dir: &Path) {
 
 /// Downloads one YouTube song into `dir` as `<base>.<ext>` with tags and
 /// cover embedded when the helper can do it. Returns the finished file.
-pub fn download_audio_to(video_id: &str, dir: &Path, base: &str) -> Result<PathBuf, String> {
+pub fn download_audio_to(video_id: &str, dir: &Path, base: &str, embed_thumbnail: bool) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("Could not create the music folder: {e}"))?;
     let tool = tool_path()?;
     let template = dir.join(format!("{base}.%(ext)s"));
@@ -230,8 +230,10 @@ pub fn download_audio_to(video_id: &str, dir: &Path, base: &str) -> Result<PathB
         return Ok(existing);
     }
     // First try with tags and cover; retry without the cover if the helper
-    // cannot write a thumbnail for this file.
-    for with_thumbnail in [true, false] {
+    // cannot write a thumbnail for this file. When a preferred cover is used,
+    // skip the video thumbnail and embed that cover after the download.
+    let modes: &[bool] = if embed_thumbnail { &[true, false] } else { &[false] };
+    for &with_thumbnail in modes {
         let mut cmd = tool_command(&tool);
         cmd.args(["-f", "bestaudio/best", "--no-playlist", "--no-warnings", "--embed-metadata"]);
         if with_thumbnail {
@@ -767,7 +769,7 @@ pub fn mix_entries(video_id: &str, limit: usize) -> Result<Vec<MixEntry>, String
 }
 
 /// One song in a linked YouTube playlist.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct YoutubePlaylistEntry {
     pub video_id: String,
     pub title: String,
@@ -777,6 +779,7 @@ pub struct YoutubePlaylistEntry {
 }
 
 /// A fresh read of a linked YouTube playlist: its cover and current songs.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct YoutubePlaylist {
     pub title: String,
     pub uploader: String,

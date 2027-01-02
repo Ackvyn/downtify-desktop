@@ -1,5 +1,6 @@
 //! HTTP client and wire format — port of `:core:network`.
 
+pub mod artist_client;
 pub mod catalog_json;
 pub mod direct;
 pub mod dto;
@@ -151,6 +152,45 @@ impl Http {
                 req.send_json(Value::Null)
             }
         };
+        match result {
+            Ok(mut resp) => {
+                let status = resp.status().as_u16();
+                let retry = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok());
+                let text = resp.body_mut().read_to_string().unwrap_or_default();
+                Ok((status, text, retry))
+            }
+            Err(_) => Err(ApiError::Unreachable),
+        }
+    }
+
+    pub fn send_bytes(
+        &self,
+        method: &str,
+        url: &str,
+        token: Option<&str>,
+        cookie: Option<&str>,
+        body: &[u8],
+        content_type: &str,
+    ) -> Result<(u16, String, Option<u64>), ApiError> {
+        let agent = self.agent(false);
+        let mut req = match method {
+            "PUT" => agent.put(url),
+            "PATCH" => agent.patch(url),
+            _ => agent.post(url),
+        };
+        if let Some(t) = token {
+            req = req.header("Authorization", format!("Bearer {t}"));
+        }
+        if let Some(c) = cookie {
+            req = req.header("Cookie", c);
+        }
+        let result = req
+            .header("Content-Type", content_type)
+            .send(body.to_vec());
         match result {
             Ok(mut resp) => {
                 let status = resp.status().as_u16();
@@ -505,6 +545,14 @@ impl Api {
         self.get("api/auth/devices")
     }
 
+    /// `DELETE /api/auth/devices/{id}` — unpair one app.
+    pub fn revoke_device(&self, id: &str) -> Result<Value, ApiError> {
+        let path = format!("api/auth/devices/{}", crate::model::encode_component(id));
+        let url = url_join(&self.base_url, &path);
+        let (status, text, retry) = self.http.send("DELETE", &url, self.token.as_deref(), self.cookie.as_deref(), None, false)?;
+        parse_json(status, text, retry)
+    }
+
     /// `POST /api/auth/pairing` — start pairing while signed in with a web cookie.
     pub fn create_pairing(&self) -> Result<String, ApiError> {
         let value = self.send_json("POST", "api/auth/pairing", &json!({}))?;
@@ -572,6 +620,47 @@ impl Api {
             Ok(Value::Array(rows)) => rows,
             _ => vec![],
         }
+    }
+
+    /// `GET /api/monitor/artist-suggestions/resolve?name=` — the YouTube Music
+    /// artist link for an exact name, or candidates to choose from.
+    pub fn resolve_monitor_artist(&self, name: &str) -> Result<Value, ApiError> {
+        self.get(&format!(
+            "api/monitor/artist-suggestions/resolve?name={}",
+            crate::model::encode_component(name.trim())
+        ))
+    }
+
+    /// Watch an artist by name, like the web UI's Watch artist button.
+    /// Classic artist watch: daily check, new releases only.
+    pub fn add_monitor_artist(&self, name: &str) -> Result<Value, ApiError> {
+        let resolved = self.resolve_monitor_artist(name)?;
+        let link = resolved
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if link.is_empty() {
+            return Err(ApiError::Parse(
+                "More than one artist has this name. Pick the artist from the web app.".into(),
+            ));
+        }
+        self.send_json(
+            "POST",
+            "api/monitor/playlists",
+            &json!({
+                "url": link,
+                "interval_minutes": 1440,
+                "new_only": true,
+                "release_types": ["album", "single", "ep"],
+            }),
+        )
+    }
+
+    /// `DELETE /api/monitor/playlists/{id}` — stop watching an artist.
+    pub fn remove_monitor_watch(&self, id: i64) -> Result<(), ApiError> {
+        self.delete(&format!("api/monitor/playlists/{id}"))
     }
 
     /// `GET /tracks` — library rows with full tags (including ISRC).
@@ -734,6 +823,34 @@ impl Api {
         })
     }
 
+    /// `POST /api/library/lookup` — asks the server which remote songs are
+    /// already in the library and returns the saved library rows.
+    pub fn lookup_library_songs(&self, songs: &[crate::model::RemoteSong]) -> Result<Vec<crate::model::Track>, ApiError> {
+        let payload: Vec<Value> = songs
+            .iter()
+            .map(|s| {
+                json!({
+                    "title": s.title.trim(),
+                    "name": s.title.trim(),
+                    "artist": s.artist(),
+                    "artists": s.artists,
+                    "album": s.album.trim(),
+                    "album_name": s.album.trim(),
+                    "duration": s.duration_seconds,
+                    "song_id": s.id,
+                    "url": s.url,
+                })
+            })
+            .collect();
+        let value = self.send_json("POST", "api/library/lookup", &json!({ "songs": payload }))?;
+        let rows = value.as_array().cloned().unwrap_or_default();
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| serde_json::from_value::<crate::network::dto::TrackDto>(row).ok())
+            .map(|dto| dto.to_model())
+            .collect())
+    }
+
     pub fn search_albums(&self, query: &str, limit: u32) -> Result<Vec<crate::model::RemoteAlbum>, ApiError> {
         let value = self.get(&format!(
             "api/albums/search?query={}&limit={limit}",
@@ -794,6 +911,21 @@ impl Api {
         })
     }
 
+    /// `GET /api/queue/state` — paused, focus and active state of the server queue.
+    pub fn queue_state(&self) -> Result<Value, ApiError> {
+        self.get("api/queue/state")
+    }
+
+    /// `POST /api/queue/pause` — stop new downloads from starting (admins).
+    pub fn pause_queue(&self) -> Result<Value, ApiError> {
+        self.send_json("POST", "api/queue/pause", &json!({}))
+    }
+
+    /// `POST /api/queue/resume` — resume a paused queue (admins).
+    pub fn resume_queue(&self) -> Result<Value, ApiError> {
+        self.send_json("POST", "api/queue/resume", &json!({}))
+    }
+
     /// `DELETE` with no body (queue item, clear queue, clear completed).
     pub fn delete(&self, path: &str) -> Result<(), ApiError> {
         let url = url_join(&self.base_url, path);
@@ -833,6 +965,132 @@ impl Api {
         self.send_json("POST", &path, &hints).map(|_| ())
     }
 
+    /// Personalized Discover: artists ranked on the server from the library
+    /// (likes and listens included), then Deezer and Spotify album shelves
+    /// with the same library context. Albums are deduplicated like the web UI.
+    pub fn discover_personalized(
+        &self,
+        library: Value,
+        collections: Value,
+    ) -> Result<(Vec<crate::model::ChartArtist>, Vec<crate::model::RemoteAlbum>, bool), ApiError> {
+        use crate::model::{ChartArtist, RemoteAlbum};
+        use std::collections::HashSet;
+        let artists_resp = self.send_json("POST", "api/discover", &json!({ "library": library }))?;
+        let mut partial = artists_resp.get("partial").and_then(|v| v.as_bool()).unwrap_or(false);
+        let mut artists: Vec<ChartArtist> = Vec::new();
+        let mut artist_names: HashSet<String> = HashSet::new();
+        if let Some(rows) = artists_resp.get("artists").and_then(|v| v.as_array()) {
+            for row in rows {
+                let name = row.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                if name.is_empty() || !artist_names.insert(name.to_lowercase()) {
+                    continue;
+                }
+                let id = row
+                    .get("deezer_id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .or_else(|| row.get("id").and_then(|v| v.as_str()).map(String::from))
+                    .unwrap_or_else(|| name.clone());
+                let cover = row
+                    .get("picture_url")
+                    .and_then(|v| v.as_str())
+                    .or_else(|| row.get("cover_url").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+                    .to_string();
+                artists.push(ChartArtist { id, name, cover_url: cover });
+            }
+        }
+        let mut albums: Vec<RemoteAlbum> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut seen_keys: HashSet<String> = HashSet::new();
+        let mut add_albums = |res: &Value, albums: &mut Vec<RemoteAlbum>, partial: &mut bool| -> Vec<String> {
+            if res.get("partial").and_then(|v| v.as_bool()).unwrap_or(false) {
+                *partial = true;
+            }
+            let mut shown_keys = Vec::new();
+            for field in ["albums", "more_albums"] {
+                let Some(rows) = res.get(field).and_then(|v| v.as_array()) else { continue };
+                for row in rows {
+                    if let Some(k) = row.get("key").and_then(|v| v.as_str()) {
+                        if !k.trim().is_empty() {
+                            shown_keys.push(k.trim().to_string());
+                        }
+                    }
+                    let title = row
+                        .get("name")
+                        .or_else(|| row.get("title"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if title.is_empty() {
+                        continue;
+                    }
+                    let deezer_id = row.get("deezer_album_id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    let id = if !deezer_id.is_empty() {
+                        deezer_id
+                    } else {
+                        row.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
+                    };
+                    let url = row.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    if id.is_empty() && url.is_empty() {
+                        continue;
+                    }
+                    let artist = row.get("artist").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                    let key = row
+                        .get("key")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim().to_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("{}|{}", artist.to_lowercase(), title.to_lowercase()));
+                    if seen_keys.contains(&key)
+                        || (!id.is_empty() && seen_ids.contains(&id))
+                        || (!url.is_empty() && seen_ids.contains(&url))
+                    {
+                        continue;
+                    }
+                    seen_keys.insert(key);
+                    if !id.is_empty() {
+                        seen_ids.insert(id.clone());
+                    }
+                    if !url.is_empty() {
+                        seen_ids.insert(url.clone());
+                    }
+                    albums.push(RemoteAlbum {
+                        id,
+                        title,
+                        artist,
+                        cover_url: row.get("cover_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        year: row.get("year").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        url,
+                        release_type: row
+                            .get("release_type")
+                            .or_else(|| row.get("record_type"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("album")
+                            .to_string(),
+                    });
+                }
+            }
+            shown_keys
+        };
+        let mut shown: Vec<String> = Vec::new();
+        match self.send_json("POST", "api/discover/collections/deezer", &collections) {
+            Ok(resp) => shown = add_albums(&resp, &mut albums, &mut partial),
+            Err(_) => partial = true,
+        }
+        let mut spot_payload = collections;
+        if let Some(obj) = spot_payload.as_object_mut() {
+            obj.insert("shown".to_string(), json!(shown));
+        }
+        if let Ok(resp) = self.send_json("POST", "api/discover/collections/spotify", &spot_payload) {
+            let _ = add_albums(&resp, &mut albums, &mut partial);
+        } else if albums.is_empty() {
+            partial = true;
+        }
+        Ok((artists, albums, partial))
+    }
+
     /// `GET /api/discover/chart?limit=` — the global trending chart.
     pub fn chart(&self, limit: u32) -> Result<crate::model::ChartPage, ApiError> {
         let value = self.get(&format!("api/discover/chart?limit={limit}"))?;
@@ -856,6 +1114,175 @@ impl Api {
             Some(arr) => crate::network::catalog_json::songs(arr),
             None => vec![],
         })
+    }
+
+    /// `GET /api/artists/profile?name=` — saved profile for one artist.
+    pub fn get_artist_profile(&self, name: &str) -> Result<crate::model::ArtistProfile, ApiError> {
+        let value = self.get(&format!(
+            "api/artists/profile?name={}",
+            crate::model::encode_component(name.trim())
+        ))?;
+        serde_json::from_value(value).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    /// `GET /api/artists/art?name=` — saved photo and banner URLs for one artist.
+    pub fn get_artist_art(&self, name: &str) -> Result<crate::model::ArtistArt, ApiError> {
+        let value = self.get(&format!(
+            "api/artists/art?name={}",
+            crate::model::encode_component(name.trim())
+        ))?;
+        serde_json::from_value(value).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    /// `POST /api/artists/profile/ensure` — seed a new profile; a no-op after that.
+    pub fn ensure_artist_profile(
+        &self,
+        name: &str,
+        lang: &str,
+        track_files: &[String],
+    ) -> Result<crate::model::ArtistProfile, ApiError> {
+        let value = self.send_json(
+            "POST",
+            "api/artists/profile/ensure",
+            &json!({ "name": name.trim(), "lang": lang, "track_files": track_files }),
+        )?;
+        serde_json::from_value(value).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    /// `POST /api/artists/profile/bio` — fetch and save the bio from Apple Music / Deezer.
+    pub fn fetch_artist_bio(&self, name: &str, lang: &str, source: &str) -> Result<Value, ApiError> {
+        self.send_json(
+            "POST",
+            "api/artists/profile/bio",
+            &json!({ "name": name.trim(), "lang": lang, "source": source }),
+        )
+    }
+
+    /// `POST /api/artists/profile/bio/preview` — one service's bio text, not saved.
+    pub fn preview_artist_bio(&self, name: &str, lang: &str, source: &str) -> Result<String, ApiError> {
+        let value = self.send_json(
+            "POST",
+            "api/artists/profile/bio/preview",
+            &json!({ "name": name.trim(), "lang": lang, "source": source }),
+        )?;
+        Ok(value.get("bio").and_then(|v| v.as_str()).unwrap_or("").to_string())
+    }
+
+    /// `PUT /api/artists/profile/bio` — save a hand-written bio.
+    pub fn save_artist_bio(&self, name: &str, bio: &str) -> Result<Value, ApiError> {
+        self.send_json("PUT", "api/artists/profile/bio", &json!({ "name": name.trim(), "bio": bio }))
+    }
+
+    /// `PUT /api/artists/profile/social` — replace the five social links.
+    pub fn save_artist_social(&self, name: &str, social: &Value) -> Result<Value, ApiError> {
+        self.send_json("PUT", "api/artists/profile/social", &json!({ "name": name.trim(), "social": social }))
+    }
+
+    /// `GET /api/artists/art/search?name=` — photo candidates from YouTube Music and Deezer.
+    pub fn search_artist_art(&self, name: &str) -> Result<Vec<crate::model::ArtistArtCandidate>, ApiError> {
+        let value = self.get(&format!(
+            "api/artists/art/search?name={}",
+            crate::model::encode_component(name.trim())
+        ))?;
+        serde_json::from_value(value).map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    /// `GET /api/artists/art/spotify_candidate?file=&kind=&name=` — try one of
+    /// the artist's library track files first, like the web UI does.
+    pub fn spotify_artist_art_candidate_for_file(
+        &self,
+        file: &str,
+        kind: &str,
+    ) -> Result<Option<crate::model::ArtistArtCandidate>, ApiError> {
+        let path = format!(
+            "api/artists/art/spotify_candidate?file={}&kind={}",
+            crate::model::encode_component(file.trim()),
+            crate::model::encode_component(kind)
+        );
+        let value = self.get(&path)?;
+        if value.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+            return Ok(None);
+        }
+        serde_json::from_value(value)
+            .map(Some)
+            .map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    /// `GET /api/artists/art/spotify_candidate?name=&kind=`.
+    pub fn spotify_artist_art_candidate(
+        &self,
+        name: &str,
+        kind: &str,
+    ) -> Result<Option<crate::model::ArtistArtCandidate>, ApiError> {
+        let value = self.get(&format!(
+            "api/artists/art/spotify_candidate?name={}&kind={}",
+            crate::model::encode_component(name.trim()),
+            crate::model::encode_component(kind)
+        ))?;
+        if value.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+            return Ok(None);
+        }
+        serde_json::from_value(value)
+            .map(Some)
+            .map_err(|e| ApiError::Parse(e.to_string()))
+    }
+
+    /// `POST /api/artists/art/from_url` — download and save a candidate image.
+    pub fn set_artist_art_from_url(
+        &self,
+        name: &str,
+        kind: &str,
+        image_url: &str,
+        source: &str,
+    ) -> Result<Value, ApiError> {
+        self.send_json(
+            "POST",
+            "api/artists/art/from_url",
+            &json!({
+                "name": name.trim(),
+                "kind": kind,
+                "image_url": image_url,
+                "source": source,
+            }),
+        )
+    }
+
+    /// `POST /api/artists/art/upload?name=&kind=` — save raw image bytes.
+    pub fn upload_artist_art(
+        &self,
+        name: &str,
+        kind: &str,
+        source: &str,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> Result<Value, ApiError> {
+        let url = url_join(
+            &self.base_url,
+            &format!(
+                "api/artists/art/upload?name={}&kind={}&source={}",
+                crate::model::encode_component(name.trim()),
+                crate::model::encode_component(kind),
+                crate::model::encode_component(source)
+            ),
+        );
+        let (status, text, retry) = self.http.send_bytes(
+            "POST",
+            &url,
+            self.token.as_deref(),
+            self.cookie.as_deref(),
+            bytes,
+            content_type,
+        )?;
+        parse_json(status, text, retry)
+    }
+
+    /// `DELETE /api/artists/art?name=&kind=`.
+    pub fn delete_artist_art(&self, name: &str, kind: &str) -> Result<(), ApiError> {
+        self.delete(&format!(
+            "api/artists/art?name={}&kind={}",
+            crate::model::encode_component(name.trim()),
+            crate::model::encode_component(kind)
+        ))
     }
 
     pub fn cover_url(&self, track_id: &str, size: Option<u32>) -> String {
@@ -904,14 +1331,17 @@ impl Api {
 
     // ---- Stats (`/api/stats`) ----
 
-    /// `GET /api/stats?days=&tz=0` — the signed-in account's own stats.
+    /// `GET /api/stats?days=&tz=` — the signed-in account's own stats.
+    /// `tz` is the computer's UTC offset in minutes, like the web app sends.
     pub fn stats(&self, days: u32) -> Result<Value, ApiError> {
-        self.get_patient(&format!("api/stats?days={days}&tz=0"))
+        let tz = utc_offset_minutes();
+        self.get_patient(&format!("api/stats?days={days}&tz={tz}"))
     }
 
-    /// `GET /api/stats/year?year=&tz=0` — the signed-in account's year recap.
+    /// `GET /api/stats/year?year=&tz=` — the signed-in account's year recap.
     pub fn year_stats(&self, year: i32) -> Result<Value, ApiError> {
-        self.get_patient(&format!("api/stats/year?year={year}&tz=0"))
+        let tz = utc_offset_minutes();
+        self.get_patient(&format!("api/stats/year?year={year}&tz={tz}"))
     }
 
     /// `DELETE /api/stats/listens` — forget the account's play history.
@@ -1311,4 +1741,52 @@ mod tests {
         assert!(matches!(sign_in(&http, unreachable, "a", "b"), PairResult::Unreachable));
         let _ = base;
     }
+}
+
+/// Minutes east of UTC for the computer's local time zone (web: -getTimezoneOffset()).
+/// For example EST is -300. Stats days and year limits use local midnight.
+pub fn utc_offset_minutes() -> i32 {
+    #[cfg(unix)]
+    {
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        if !unsafe { libc::localtime_r(&now, &mut tm) }.is_null() {
+            return (tm.tm_gmtoff / 60) as i32;
+        }
+        0
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::Time::{GetSystemTime, SystemTimeToTzSpecificLocalTime};
+        unsafe {
+            let mut utc: SYSTEMTIME = std::mem::zeroed();
+            let mut local: SYSTEMTIME = std::mem::zeroed();
+            GetSystemTime(&mut utc);
+            if SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 {
+                return 0;
+            }
+            let secs = |s: &SYSTEMTIME| -> i64 {
+                days_from_civil(s.wYear as i64, s.wMonth as i64, s.wDay as i64) * 86_400
+                    + s.wHour as i64 * 3600
+                    + s.wMinute as i64 * 60
+                    + s.wSecond as i64
+            };
+            ((secs(&local) - secs(&utc)) / 60) as i32
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        0
+    }
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }

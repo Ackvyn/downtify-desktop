@@ -511,6 +511,156 @@ pub fn youtube_similar(artist: &str, title: &str, limit: usize) -> Result<Vec<cr
     Ok(crate::network::catalog_json::songs(&values))
 }
 
+/// Time-synced or plain lyrics from LRCLIB, for any song by artist and title.
+/// Works for streamed songs and when the server has no saved lyrics.
+pub fn lrclib_lyrics(
+    artist: &str,
+    title: &str,
+    album: &str,
+    duration_secs: f64,
+) -> Result<crate::model::Lyrics, String> {
+    let artist = artist.trim();
+    let title = title.trim();
+    let cleaned = crate::player::remote::clean_video_title(title);
+    if title.is_empty() && artist.is_empty() {
+        return Err("No song name for a lyrics search.".into());
+    }
+    let mut queries: Vec<String> = Vec::new();
+    let mut push_query = |track: &str, performer: &str, album_name: &str| {
+        let mut parts: Vec<String> = Vec::new();
+        if !track.trim().is_empty() {
+            parts.push(format!("track_name={}", encoded(track.trim())));
+        }
+        if !performer.trim().is_empty() {
+            parts.push(format!("artist_name={}", encoded(performer.trim())));
+        }
+        if !album_name.trim().is_empty() {
+            parts.push(format!("album_name={}", encoded(album_name.trim())));
+        }
+        if !parts.is_empty() {
+            let q = format!("https://lrclib.net/api/search?{}", parts.join("&"));
+            if !queries.contains(&q) {
+                queries.push(q);
+            }
+        }
+    };
+    push_query(title, artist, album);
+    if cleaned != title && !cleaned.is_empty() {
+        push_query(&cleaned, artist, album);
+    }
+    if artist.is_empty() || title.is_empty() {
+        let combined = format!("{} {}", artist, title).trim().to_string();
+        if !combined.is_empty() {
+            queries.push(format!("https://lrclib.net/api/search?q={}", encoded(&combined)));
+        }
+    }
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    let want_title = norm(&cleaned);
+    let want_artist = norm(artist);
+    let want_album = norm(album);
+    let want_raw_title = norm(title);
+    let mut best: Option<(f64, crate::model::Lyrics)> = None;
+    for url in queries.iter().take(2) {
+        let Ok(value) = get_json(url) else { continue };
+        let Some(rows) = value.as_array() else { continue };
+        for row in rows {
+            let synced_text = row
+                .get("syncedLyrics")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let plain_text = row
+                .get("plainLyrics")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if synced_text.is_empty() && plain_text.is_empty() {
+                continue;
+            }
+            if row.get("instrumental").and_then(|v| v.as_bool()).unwrap_or(false) {
+                continue;
+            }
+            let rtitle = row.get("trackName").and_then(|v| v.as_str()).unwrap_or("");
+            let rartist = row.get("artistName").and_then(|v| v.as_str()).unwrap_or("");
+            let ralbum = row.get("albumName").and_then(|v| v.as_str()).unwrap_or("");
+            let rdur = row.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let nt = norm(rtitle);
+            let na = norm(rartist);
+            let mut score = 0.0f64;
+            if !want_title.is_empty() {
+                if nt == want_title || (!want_raw_title.is_empty() && nt == want_raw_title) {
+                    score += 5.0;
+                } else if nt.contains(&want_title) || want_title.contains(&nt) {
+                    score += 2.5;
+                }
+            }
+            if !want_artist.is_empty() && !na.is_empty() {
+                if na == want_artist {
+                    score += 4.0;
+                } else if na.contains(&want_artist) || want_artist.contains(&na) {
+                    score += 2.0;
+                }
+            }
+            if !want_album.is_empty() && !norm(ralbum).is_empty() && norm(ralbum) == want_album {
+                score += 1.0;
+            }
+            if duration_secs > 0.0 && rdur > 0.0 {
+                let diff = (duration_secs - rdur).abs();
+                if diff <= 2.0 {
+                    score += 3.0;
+                } else if diff <= 5.0 {
+                    score += 1.0;
+                } else if diff > 20.0 {
+                    score -= 4.0;
+                }
+            }
+            if !synced_text.is_empty() {
+                score += 1.5;
+            }
+            if score <= 0.0 {
+                continue;
+            }
+            let mut synced = if synced_text.is_empty() {
+                Vec::new()
+            } else {
+                crate::model::LrcParser::parse(synced_text)
+            };
+            let mut plain = plain_text.to_string();
+            if plain.is_empty() && !synced.is_empty() {
+                plain = synced
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            if synced.is_empty() && plain.is_empty() {
+                continue;
+            }
+            if synced.is_empty() {
+                synced = Vec::new();
+            }
+            let lyrics = crate::model::Lyrics { synced, plain };
+            let replace = match &best {
+                Some((best_score, _)) => score > *best_score,
+                None => true,
+            };
+            if replace {
+                best = Some((score, lyrics));
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    best.map(|(_, lyrics)| lyrics)
+        .ok_or_else(|| "No lyrics were found for this song.".to_string())
+}
+
 fn encoded(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
@@ -541,6 +691,167 @@ pub fn deezer_search_artists(query: &str, limit: usize) -> Result<Vec<crate::mod
         }
     }
     Ok(rows)
+}
+
+fn upgrade_ytm_thumbnail(url: &str) -> String {
+    let url = url.trim();
+    if url.is_empty() {
+        return String::new();
+    }
+    if let Some(idx) = url.rfind('=') {
+        if url[idx + 1..].starts_with('w') || url[idx + 1..].starts_with('s') {
+            return format!("{}=w1000-h1000-l90-rj", &url[..idx]);
+        }
+    }
+    url.to_string()
+}
+
+/// Client-side YouTube Music artist search for the photo/banner picker.
+fn ytm_search_artists(query: &str, limit: usize) -> Result<Vec<crate::model::ArtistArtCandidate>, String> {
+    if query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = json!({
+        "query": query,
+        "params": "EgWKAQIgAWoMEA4QChADEAQQCRAF"
+    });
+    let value = ytm_post("search", body)?;
+    let mut items = Vec::new();
+    collect_key(&value, "musicResponsiveListItemRenderer", &mut items);
+    let mut out = Vec::new();
+    for item in items {
+        let name = flex_text(item, 0);
+        if name.is_empty() {
+            continue;
+        }
+        let mut browse_id = flex_runs(item, 0)
+            .and_then(|r| r.as_array())
+            .and_then(|a| a.first())
+            .and_then(|run| run.get("navigationEndpoint"))
+            .and_then(|e| e.get("browseEndpoint"))
+            .and_then(|b| b.get("browseId"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if browse_id.is_empty() {
+            let mut ids = Vec::new();
+            collect_key(item, "browseId", &mut ids);
+            for id in ids {
+                if let Some(text) = id.as_str() {
+                    if text.starts_with("UC") {
+                        browse_id = text.to_string();
+                        break;
+                    }
+                }
+            }
+        }
+        if browse_id.is_empty() {
+            continue;
+        }
+        let mut cover = ytm_thumbnail(item);
+        if cover.is_empty() {
+            let mut thumbs = Vec::new();
+            collect_key(item, "thumbnails", &mut thumbs);
+            if let Some(t) = thumbs.first() {
+                cover = last_thumbnail(Some(t));
+            }
+        }
+        if cover.is_empty() {
+            continue;
+        }
+        out.push(crate::model::ArtistArtCandidate {
+            source: "youtube".into(),
+            name,
+            image_url: upgrade_ytm_thumbnail(&cover),
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Client-side Deezer artist search for the photo/banner picker.
+fn deezer_artist_images(query: &str, limit: usize) -> Result<Vec<crate::model::ArtistArtCandidate>, String> {
+    if query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let value = get_json(&format!(
+        "https://api.deezer.com/search/artist?q={}&limit={limit}",
+        encoded(query.trim())
+    ))?;
+    if value.get("error").map(|e| !e.is_null()).unwrap_or(false) {
+        return Err("Deezer refused the search.".into());
+    }
+    let mut out = Vec::new();
+    for row in value.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+        let name = string_of(&row, "name").trim().to_string();
+        if name.is_empty() || !deezer_has_real_picture(&row) {
+            continue;
+        }
+        let image = best_image(&row, "picture");
+        if image.is_empty() {
+            continue;
+        }
+        out.push(crate::model::ArtistArtCandidate {
+            source: "deezer".into(),
+            name,
+            image_url: image,
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+fn deezer_has_real_picture(row: &Value) -> bool {
+    for key in ["picture_xl", "picture_big", "picture_medium", "picture_small"] {
+        let url = string_of(row, key);
+        if !url.is_empty() {
+            return !url.contains("d41d8cd98f00b204e9800998ecf8427e");
+        }
+    }
+    false
+}
+
+/// Artist photo/banner candidates from YouTube Music and Deezer, looked up
+/// directly from this computer, like the web UI's online image search.
+pub fn search_artist_images(query: &str) -> Result<Vec<crate::model::ArtistArtCandidate>, String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let mut first_error: Option<String> = None;
+    match ytm_search_artists(query, 8) {
+        Ok(rows) => out.extend(rows),
+        Err(e) => first_error = Some(e),
+    }
+    match deezer_artist_images(query, 8) {
+        Ok(rows) => {
+            for c in rows {
+                if !out.iter().any(|x: &crate::model::ArtistArtCandidate| x.image_url == c.image_url) {
+                    out.push(c);
+                }
+            }
+        }
+        Err(e) => {
+            if first_error.is_none() {
+                first_error = Some(e);
+            }
+        }
+    }
+    if out.is_empty() {
+        if let Some(err) = first_error {
+            // A failed provider is not an error when the other one simply
+            // found no artist: an empty list shows the normal no-results text.
+            if !err.contains("refused") && !err.contains("No match") {
+                return Err(err);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn release_type(wire: &str) -> String {
@@ -664,6 +975,34 @@ pub fn deezer_artist_page(artist_id: &str) -> Result<crate::model::RemoteArtistP
         .map(|rows| rows.iter().filter_map(|r| deezer_remote_album(r, &info.name)).collect())
         .unwrap_or_default();
     albums_rows.sort_by(|a, b| b.year.cmp(&a.year));
+    // Deezer often lists the same release twice (two release dates for one
+    // single, or a single next to its EP). Keep one card per artist + title,
+    // preferring the fuller release.
+    fn album_norm(text: &str) -> String {
+        text.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+    }
+    fn release_rank(kind: &str) -> u8 {
+        match kind.to_lowercase().as_str() {
+            "album" => 3,
+            "ep" | "compilation" => 2,
+            "single" => 1,
+            _ => 1,
+        }
+    }
+    let mut unique_albums: Vec<crate::model::RemoteAlbum> = Vec::new();
+    for album in albums_rows {
+        let key = format!("{}\t{}", album_norm(&album.artist), album_norm(&album.title));
+        if let Some(pos) = unique_albums.iter().position(|a| {
+            format!("{}\t{}", album_norm(&a.artist), album_norm(&a.title)) == key
+        }) {
+            if release_rank(&album.release_type) > release_rank(&unique_albums[pos].release_type) {
+                unique_albums[pos] = album;
+            }
+        } else {
+            unique_albums.push(album);
+        }
+    }
+    let albums_rows = unique_albums;
     let related = related
         .get("data")
         .and_then(|v| v.as_array())
@@ -718,6 +1057,96 @@ pub fn search_direct(
     Ok((songs, albums))
 }
 
+fn deezer_key(text: &str) -> String {
+    crate::player::remote::clean_video_title(text)
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn deezer_artist_key(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .trim_end_matches("vevo")
+        .trim_end_matches("topic")
+        .to_string()
+}
+
+fn deezer_artists_match(wanted: &str, got: &[String]) -> bool {
+    let wanted = deezer_artist_key(wanted);
+    if wanted.is_empty() {
+        return true;
+    }
+    got.iter().any(|name| {
+        let name = deezer_artist_key(name);
+        !name.is_empty() && (name == wanted || name.contains(&wanted) || wanted.contains(&name))
+    })
+}
+
+/// Finds one song's full metadata on Deezer, using the same public API as the
+/// artist and album pages. Used when a song is streamed or downloaded through
+/// YouTube and its own metadata is thin.
+pub fn deezer_track_info(artist: &str, title: &str, duration: f64) -> Option<crate::model::RemoteSong> {
+    let artist = artist.trim();
+    let clean_title = crate::player::remote::clean_video_title(title);
+    let title = clean_title.trim();
+    if artist.is_empty() && title.is_empty() {
+        return None;
+    }
+    let query = match (artist.is_empty(), title.is_empty()) {
+        (false, false) => format!("{artist} {title}"),
+        (false, true) => artist.to_string(),
+        (true, false) => title.to_string(),
+        _ => String::new(),
+    };
+    let payload = get_json(&format!(
+        "https://api.deezer.com/search/track?q={}&limit=10",
+        encoded(&query)
+    ))
+    .ok()?;
+    if payload.get("error").map(|e| !e.is_null()).unwrap_or(false) {
+        return None;
+    }
+    let wanted_title = deezer_key(title);
+    let mut best: Option<(i32, i32, usize, crate::model::RemoteSong)> = None;
+    for (index, song) in catalog_values(&payload).into_iter().enumerate() {
+        let got_title = deezer_key(&song.title);
+        if wanted_title.is_empty() || got_title.is_empty() {
+            continue;
+        }
+        let exact = got_title == wanted_title;
+        let close = !exact
+            && wanted_title.chars().count() >= 4
+            && (got_title.contains(&wanted_title) || wanted_title.contains(&got_title));
+        if !exact && !close {
+            continue;
+        }
+        if !deezer_artists_match(artist, &song.artists) {
+            continue;
+        }
+        let gap = if duration > 0.0 && song.duration_seconds > 0 {
+            (song.duration_seconds as f64 - duration).abs() as i32
+        } else {
+            0
+        };
+        if duration > 0.0 && song.duration_seconds > 0 && gap > 60 {
+            continue;
+        }
+        let score = if exact { 0 } else { 1 };
+        let item = (score, gap, index, song);
+        if best.as_ref().map(|(s, g, _, _)| (item.0, item.1) < (*s, *g)).unwrap_or(true) {
+            best = Some(item);
+        }
+    }
+    best.map(|(_, _, _, song)| song)
+}
+
 /// One Deezer album with its tracks and other albums by the same artist.
 pub fn deezer_album_page(album_id: &str) -> Result<crate::model::RemoteAlbumPage, String> {
     let payload = get_json(&format!("https://api.deezer.com/album/{album_id}"))?;
@@ -756,7 +1185,13 @@ pub fn deezer_album_page(album_id: &str) -> Result<crate::model::RemoteAlbumPage
         .iter()
         .filter_map(|r| deezer_song_value(r, Some((&album.title, &cover))))
         .collect();
-    let tracks = crate::network::catalog_json::songs(&track_values);
+    let mut tracks = crate::network::catalog_json::songs(&track_values);
+    // Every song on an album page must use that album's cover art.
+    if !cover.trim().is_empty() {
+        for track in &mut tracks {
+            track.cover_url = cover.clone();
+        }
+    }
     let more_values: Vec<Value> = if artist_id.is_empty() {
         Vec::new()
     } else {
@@ -813,76 +1248,111 @@ pub fn deezer_discover_suggestions(
         .iter()
         .map(|(a, t)| format!("{}\t{}", a.trim().to_lowercase(), t.trim().to_lowercase()))
         .collect();
-    let mut artists: Vec<crate::model::ChartArtist> = Vec::new();
-    let mut albums: Vec<crate::model::RemoteAlbum> = Vec::new();
-    let mut any = false;
-    let mut partial = false;
     let seeds: Vec<String> = seeds
         .iter()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .take(4)
+        .take(6)
         .collect();
-    for seed in &seeds {
-        let result = (|| -> Result<(), String> {
-            let hit = deezer_search_artists(seed, 1)?;
-            let Some(artist) = hit.first() else {
-                return Err("No Deezer artist matched.".into());
-            };
-            let base = format!("https://api.deezer.com/artist/{}", artist.id);
-            let related = get_json(&format!("{base}/related?limit=16"))?;
-            let album_payload = get_json(&format!("{base}/albums?limit=12"))?;
-            if let Some(rows) = related.get("data").and_then(|v| v.as_array()) {
-                for row in rows {
-                    let id = string_of(row, "id");
-                    let name = string_of(row, "name");
-                    let key = name.trim().to_lowercase();
-                    if id.is_empty() || name.is_empty() || seen_artists.contains(&key) {
-                        continue;
-                    }
-                    if artists.iter().any(|a| a.name.eq_ignore_ascii_case(&name)) {
-                        continue;
-                    }
-                    artists.push(crate::model::ChartArtist {
-                        id,
-                        name,
-                        cover_url: best_image(row, "picture"),
-                    });
-                }
-            }
-            let artist_name = artist.name.clone();
-            if let Some(rows) = album_payload.get("data").and_then(|v| v.as_array()) {
-                for row in rows {
-                    let Some(album) = deezer_remote_album(row, &artist_name) else {
-                        continue;
-                    };
-                    let key = format!(
-                        "{}\t{}",
-                        album.artist.trim().to_lowercase(),
-                        album.title.trim().to_lowercase()
-                    );
-                    if seen_albums.contains(&key) || albums.iter().any(|a| a.id == album.id) {
-                        continue;
-                    }
-                    albums.push(album);
-                }
-            }
-            Ok(())
-        })();
+    if seeds.is_empty() {
+        return Ok((Vec::new(), Vec::new(), false));
+    }
+    let results: Vec<Result<(Vec<crate::model::ChartArtist>, Vec<crate::model::RemoteAlbum>), String>> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = seeds
+                .iter()
+                .map(|seed| {
+                    let seen_artists = &seen_artists;
+                    let seen_albums = &seen_albums;
+                    scope.spawn(move || -> Result<(Vec<crate::model::ChartArtist>, Vec<crate::model::RemoteAlbum>), String> {
+                        let hit = deezer_search_artists(seed, 1)?;
+                        let Some(artist) = hit.first() else {
+                            return Err("No Deezer artist matched.".into());
+                        };
+                        let base = format!("https://api.deezer.com/artist/{}", artist.id);
+                        let (related, album_payload) = std::thread::scope(|inner| {
+                            let rel = inner.spawn(|| get_json(&format!("{base}/related?limit=30")).unwrap_or(Value::Null));
+                            let alb = inner.spawn(|| get_json(&format!("{base}/albums?limit=30")).unwrap_or(Value::Null));
+                            (rel.join().unwrap_or(Value::Null), alb.join().unwrap_or(Value::Null))
+                        });
+                        let mut found_artists = Vec::new();
+                        let mut found_albums = Vec::new();
+                        if let Some(rows) = related.get("data").and_then(|v| v.as_array()) {
+                            for row in rows {
+                                let id = string_of(row, "id");
+                                let name = string_of(row, "name");
+                                let key = name.trim().to_lowercase();
+                                if id.is_empty() || name.is_empty() || seen_artists.contains(&key) {
+                                    continue;
+                                }
+                                if found_artists.iter().any(|a: &crate::model::ChartArtist| a.name.eq_ignore_ascii_case(&name)) {
+                                    continue;
+                                }
+                                found_artists.push(crate::model::ChartArtist {
+                                    id,
+                                    name,
+                                    cover_url: best_image(row, "picture"),
+                                });
+                            }
+                        }
+                        let artist_name = artist.name.clone();
+                        if let Some(rows) = album_payload.get("data").and_then(|v| v.as_array()) {
+                            for row in rows {
+                                let Some(album) = deezer_remote_album(row, &artist_name) else {
+                                    continue;
+                                };
+                                let key = format!(
+                                    "{}\t{}",
+                                    album.artist.trim().to_lowercase(),
+                                    album.title.trim().to_lowercase()
+                                );
+                                if seen_albums.contains(&key) || found_albums.iter().any(|a: &crate::model::RemoteAlbum| a.id == album.id) {
+                                    continue;
+                                }
+                                found_albums.push(album);
+                            }
+                        }
+                        Ok((found_artists, found_albums))
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err("A suggestion lookup stopped.".into())))
+                .collect()
+        });
+    let mut artists: Vec<crate::model::ChartArtist> = Vec::new();
+    let mut albums: Vec<crate::model::RemoteAlbum> = Vec::new();
+    let mut any = false;
+    let mut partial = false;
+    for result in results {
         match result {
-            Ok(()) => any = true,
+            Ok((new_artists, new_albums)) => {
+                any = true;
+                for a in new_artists {
+                    if !artists.iter().any(|x: &crate::model::ChartArtist| x.name.eq_ignore_ascii_case(&a.name)) {
+                        artists.push(a);
+                    }
+                }
+                for a in new_albums {
+                    let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect::<String>();
+                    let key = format!("{}\t{}", norm(&a.artist), norm(&a.title));
+                    if !albums.iter().any(|x: &crate::model::RemoteAlbum| {
+                        x.id == a.id || format!("{}\t{}", norm(&x.artist), norm(&x.title)) == key
+                    }) {
+                        albums.push(a);
+                    }
+                }
+            }
             Err(_) => partial = true,
         }
-    }
-    if seeds.is_empty() {
-        return Ok((artists, albums, false));
     }
     if !any {
         return Err("Could not reach Deezer for suggestions.".into());
     }
-    artists.truncate(12);
+    artists.truncate(30);
     albums.sort_by(|a, b| b.year.cmp(&a.year));
-    albums.truncate(12);
+    albums.truncate(30);
     Ok((artists, albums, partial))
 }
 

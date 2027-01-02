@@ -2,8 +2,8 @@
 //! Port of Android's SessionStore (SharedPreferences + Keystore), DataStore and Room library tables.
 
 use crate::model::{
-    AppFont, LibraryPage, NormalizationLevel, PlaybackContext, PlaybackContextType, Playlist,
-    RecentContext, ServerInfo, StreamQuality, Track,
+    AppFont, ChartArtist, LibraryPage, NormalizationLevel, PlaybackContext, PlaybackContextType, Playlist,
+    RecentContext, RemoteAlbum, RemoteSong, ServerInfo, StreamQuality, Track,
 };
 use crate::network::Session;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ pub enum ThemeMode {
     #[default]
     System,
     Dark,
+    Grey,
     Light,
 }
 
@@ -22,6 +23,7 @@ impl ThemeMode {
         match self {
             ThemeMode::System => "Follow system",
             ThemeMode::Dark => "Dark",
+            ThemeMode::Grey => "Grey",
             ThemeMode::Light => "Light",
         }
     }
@@ -76,6 +78,10 @@ pub struct Settings {
     /// Show the small Up next pill above the player on every page.
     #[serde(default = "default_true")]
     pub show_up_next_float: bool,
+    /// Add suggested songs to the queue automatically when a playlist plays
+    /// or the queue runs low.
+    #[serde(default = "default_true")]
+    pub auto_fill_queue: bool,
     #[serde(default = "default_true")]
     pub search_albums: bool,
     #[serde(default = "default_true")]
@@ -107,6 +113,29 @@ pub struct Settings {
     /// Last release tag the user was told about, so the notice shows once.
     #[serde(default)]
     pub notified_update_tag: String,
+    /// Local MCP server that lets an assistant inspect and control the app.
+    #[serde(default)]
+    pub mcp_server_enabled: bool,
+    #[serde(default = "default_mcp_port")]
+    pub mcp_server_port: u16,
+    /// Show the sidebar as icons only.
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    /// Accent colour as `#rrggbb`. Empty uses the default green.
+    #[serde(default)]
+    pub accent_color: String,
+    /// Show the album column in song tables.
+    #[serde(default = "default_true")]
+    pub show_album_column: bool,
+    /// Show the audio format column in song tables.
+    #[serde(default = "default_true")]
+    pub show_format_column: bool,
+    /// Fetch an artist's bio, photo and banner when their page opens.
+    #[serde(default = "default_true")]
+    pub auto_fetch_artist_profile: bool,
+    /// Graphic equalizer settings, saved with the other player settings.
+    #[serde(default)]
+    pub equalizer: crate::player::equalizer::EqualizerSettings,
 }
 
 fn default_cache_limit_mb() -> u32 {
@@ -123,6 +152,10 @@ fn default_preload_songs() -> u32 {
 
 fn default_stream_cache_songs() -> u32 {
     100
+}
+
+fn default_mcp_port() -> u16 {
+    8765
 }
 
 impl Default for Settings {
@@ -143,6 +176,7 @@ impl Default for Settings {
             play_videos: true,
             show_up_next: true,
             show_up_next_float: true,
+            auto_fill_queue: true,
             search_albums: true,
             show_public_playlists: true,
             local_music_folder: String::new(),
@@ -154,6 +188,14 @@ impl Default for Settings {
             auto_check_updates: true,
             last_update_check: 0,
             notified_update_tag: String::new(),
+            mcp_server_enabled: false,
+            mcp_server_port: default_mcp_port(),
+            sidebar_collapsed: false,
+            accent_color: String::new(),
+            show_album_column: true,
+            show_format_column: true,
+            auto_fetch_artist_profile: true,
+            equalizer: crate::player::equalizer::EqualizerSettings::default(),
         }
     }
 }
@@ -163,6 +205,35 @@ pub struct StoredLibrary {
     pub server_id: String,
     pub cursor: i64,
     pub tracks: Vec<Track>,
+}
+
+
+/// Cached Discover finder results for one query.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CachedDiscoverSearch {
+    #[serde(default)]
+    pub songs: Vec<RemoteSong>,
+    #[serde(default)]
+    pub albums: Vec<RemoteAlbum>,
+    #[serde(default)]
+    pub artists: Vec<ChartArtist>,
+    #[serde(default)]
+    pub saved_at: i64,
+}
+
+/// Saved Discover page data, so the page shows at once and refreshes in the background.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CachedDiscover {
+    #[serde(default)]
+    pub suggested_artists: Vec<ChartArtist>,
+    #[serde(default)]
+    pub suggested_albums: Vec<RemoteAlbum>,
+    #[serde(default)]
+    pub partial: bool,
+    #[serde(default)]
+    pub saved_at: i64,
+    #[serde(default)]
+    pub searches: std::collections::HashMap<String, CachedDiscoverSearch>,
 }
 
 /// Everything saved between launches.
@@ -188,6 +259,9 @@ pub struct Store {
     /// Recent Discover finder queries, newest first.
     #[serde(default)]
     pub discover_searches: Vec<String>,
+    /// Saved Discover suggestions and search results.
+    #[serde(default)]
+    pub discover_cache: Option<CachedDiscover>,
     #[serde(default)]
     pub lyrics_offsets: std::collections::HashMap<String, i64>,
     /// Local music files last found in the local music folder.
@@ -202,6 +276,22 @@ pub struct Store {
     /// Library songs where a YouTube search was tried and found no match.
     #[serde(default)]
     pub youtube_misses: std::collections::HashSet<String>,
+}
+
+fn write_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    &LOCK
+}
+
+fn next_save_seq() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_SEQ: AtomicU64 = AtomicU64::new(0);
+    NEXT_SEQ.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+fn done_save_seq() -> &'static std::sync::atomic::AtomicU64 {
+    static DONE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    &DONE_SEQ
 }
 
 impl Store {
@@ -229,14 +319,34 @@ impl Store {
 
     /// Writes the store on a worker thread, so the UI never waits for a large library file.
     pub fn save(&self) {
+        use std::sync::atomic::Ordering;
         let snapshot = self.clone();
-        std::thread::spawn(move || snapshot.save_blocking());
+        let seq = next_save_seq();
+        std::thread::spawn(move || {
+            let _guard = write_lock().lock().unwrap_or_else(|e| e.into_inner());
+            // Several saves can run at once. Never let an older snapshot
+            // overwrite a newer one with its older cache or library data.
+            if seq < done_save_seq().load(Ordering::SeqCst) {
+                return;
+            }
+            snapshot.write_to_disk();
+            done_save_seq().fetch_max(seq, Ordering::SeqCst);
+        });
     }
 
     /// Writes the store now. Writes are serialised so the last snapshot wins.
     pub fn save_blocking(&self) {
-        static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::Ordering;
+        let seq = next_save_seq();
+        let _guard = write_lock().lock().unwrap_or_else(|e| e.into_inner());
+        if seq < done_save_seq().load(Ordering::SeqCst) {
+            return;
+        }
+        self.write_to_disk();
+        done_save_seq().fetch_max(seq, Ordering::SeqCst);
+    }
+
+    fn write_to_disk(&self) {
         let path = Self::path();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
